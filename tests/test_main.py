@@ -103,7 +103,7 @@ class TestPygitup(unittest.TestCase):
         mock_request.assert_called_once_with(
             "GET",
             "https://api.github.com/repos/testuser/test-repo",
-            headers={"Authorization": "token test_token", "Accept": "application/vnd.github.v3+json", "User-Agent": "PyGitUp/2.4.7 (Security-Enhanced)", "X-GitHub-Api-Version": "2022-11-28"},
+            headers={"Authorization": "token test_token", "Accept": "application/vnd.github.v3+json", "User-Agent": "PyGitUp/2.5.0 (Security-Enhanced)", "X-GitHub-Api-Version": "2022-11-28"},
             timeout=30,
             verify=True,
             allow_redirects=False,
@@ -127,7 +127,7 @@ class TestPygitup(unittest.TestCase):
         mock_request.assert_called_once_with(
             "POST",
             "https://api.github.com/user/repos",
-            headers={"Authorization": "token test_token", "Accept": "application/vnd.github.v3+json", "User-Agent": "PyGitUp/2.4.7 (Security-Enhanced)", "X-GitHub-Api-Version": "2022-11-28"},
+            headers={"Authorization": "token test_token", "Accept": "application/vnd.github.v3+json", "User-Agent": "PyGitUp/2.5.0 (Security-Enhanced)", "X-GitHub-Api-Version": "2022-11-28"},
             timeout=30,
             verify=True,
             allow_redirects=False,
@@ -154,7 +154,7 @@ class TestPygitup(unittest.TestCase):
         mock_request.assert_called_once_with(
             "PUT",
             "https://api.github.com/repos/testuser/test-repo/contents/hello.txt",
-            headers={"Authorization": "token test_token", "Accept": "application/vnd.github.v3+json", "User-Agent": "PyGitUp/2.4.7 (Security-Enhanced)", "X-GitHub-Api-Version": "2022-11-28"},
+            headers={"Authorization": "token test_token", "Accept": "application/vnd.github.v3+json", "User-Agent": "PyGitUp/2.5.0 (Security-Enhanced)", "X-GitHub-Api-Version": "2022-11-28"},
             timeout=30,
             verify=True,
             allow_redirects=False,

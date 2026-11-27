@@ -1,6 +1,6 @@
 # 📘 PyGitUp Complete User Manual
 
-**Version:** 2.4.7
+**Version:** 2.5.0
 **Last Updated:** March 2026
 
 ---
