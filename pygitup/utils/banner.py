@@ -3,6 +3,8 @@ import time
 import os
 import random
 
+from .. import __version__
+
 # ANSI color codes
 CYAN = "\033[96m"
 MAGENTA = "\033[95m"
@@ -516,7 +518,7 @@ __________        ________._____________ ____ ___ __________
   [ P ] [ Y ] [ G ] [ I ] [ T ] [ U ] [ P ]
 {RESET}""",
     rf"""{RED}{BOLD}
-  <<< PYGITUP: VERSION 2.5.0 >>>
+  <<< PYGITUP: VERSION {__version__} >>>
 {RESET}""",
     rf"""{WHITE}{BOLD}
   .-. .-. .-. .-. .-. .-. .-. 
@@ -582,24 +584,72 @@ __________        ________._____________ ____ ___ __________
 {RESET}""",
     rf"""{YELLOW}{BOLD}
   * PYGITUP *
-{RESET}"""
+{RESET}""",
+
+    # --- ACTIVE v2.5 AGENT-NATIVE BANNERS ---
+    rf"""{CYAN}{BOLD}
+  ╔══════════════════════════════════════╗
+  ║  PYGITUP v{__version__}  ·  AGENT READY  ║
+  ╚══════════════════════════════════════╝
+{RESET}""",
+
+    rf"""{GREEN}{BOLD}
+  ┌──────────────────────────────┐
+  │ MCP  +  --json  +  SECURITY  │
+  │ PYGITUP v{__version__}           │
+  └──────────────────────────────┘
+{RESET}""",
+
+    rf"""{MAGENTA}{BOLD}
+  █  FAIL CLOSED  █  AGENT NATIVE  █
+  █      PYGITUP v{__version__}           █
+{RESET}""",
+
+    rf"""{BLUE}{BOLD}
+  >> 16 TOOLS  ·  5/5 READY  ·  v{__version__} <<
+{RESET}""",
 ]
 
 
-def show_banner():
-    """Displays a random animated banner from the collection."""
-    # Clear screen based on OS
-    os.system('cls' if os.name == 'nt' else 'clear')
-    
-    # Pick a random banner
-    banner = random.choice(BANNERS)
+# Banners that advertise obsolete releases or legacy branding are retained for
+# compatibility but removed from the random rotation.
+DEPRECATED_MARKERS = (
+    "v2.0",
+    "AUTOMATION KIT",
+    "AUT0MATED",
+)
+
+LEGACY_BANNERS = [
+    banner for banner in BANNERS
+    if any(marker in banner for marker in DEPRECATED_MARKERS)
+]
+ACTIVE_BANNERS = [
+    banner for banner in BANNERS
+    if not any(marker in banner for marker in DEPRECATED_MARKERS)
+]
+
+
+def show_banner(index=None, clear=True):
+    """Display an active banner.
+
+    Args:
+        index: Optional index into ACTIVE_BANNERS for deterministic output.
+        clear: Clear the terminal first (disable for non-interactive callers).
+    """
+    if clear:
+        os.system('cls' if os.name == 'nt' else 'clear')
+
+    if index is None:
+        banner = random.choice(ACTIVE_BANNERS)
+    else:
+        banner = ACTIVE_BANNERS[index % len(ACTIVE_BANNERS)]
     
     # Print the ASCII art
     sys.stdout.write(banner + "\n")
     sys.stdout.flush()
     
     # Typewriter effect for the subtitle
-    subtitle = f"{WHITE}>>> Effortless GitHub Workflow Automation <<<{RESET}\n"
+    subtitle = f"{WHITE}>>> Effortless GitHub Automation · Agent Ready <<<{RESET}\n"
     for char in subtitle:
         sys.stdout.write(char)
         sys.stdout.flush()
