@@ -26,11 +26,16 @@
 - `pygitup/utils/security_enhanced.py` — scanner and audit log.
 - `pygitup/utils/agent_tools.py` — internal agent tool schemas.
 - `pygitup/utils/ai_validator.py` — AI key handling and redaction boundary.
+- `pygitup/agent/json_api.py` — structured read-only capability API.
+- `pygitup/agent/mcp_server.py` — optional MCP server with typed tools.
+- `pygitup/agent/evals.py` — ten read-only agent evals.
 
 ## Current agent-readiness
 
-- External MCP server: no.
-- CLI `--json`: no.
+- External MCP server: yes, optional (`pygitup --mode mcp-server`, requires `pip install pygitup[mcp]`).
+- CLI `--json`: yes, for read-only modes.
+- Stable exit codes: yes (0 ok, 1 user error, 2 auth, 3 policy, 4 network, 5 internal).
+- Agent eval harness: yes (`pygitup --mode agent-eval`, 10 checks).
 - `AGENTS.md`: yes (this repo).
 - `llms.txt`: yes (this file).
 - Packaged agent skill: no.

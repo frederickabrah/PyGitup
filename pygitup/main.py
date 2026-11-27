@@ -152,6 +152,8 @@ HELP_TEXTS = {
     "configure": "Configure PyGitUp credentials and settings.",
     "accounts": "Manage multiple GitHub accounts/profiles.",
     "tui": "Launch the Text User Interface dashboard.",
+    "agent-eval": "Run the ten read-only agent-surface evals and emit JSON.",
+    "mcp-server": "Run the optional MCP server over stdio (requires the mcp package).",
 }
 
 def show_help_for_mode(mode):
@@ -379,8 +381,47 @@ def main():
                     process_offline_queue(github_username, github_token, config)
                     offline_queue_done = True
 
+            # Structured agent surface: --json for supported read-only modes.
+            if getattr(args, "json", False):
+                from .agent import json_api
+                from .agent.exit_codes import EXIT_AUTH, EXIT_OK, EXIT_POLICY, EXIT_USER_ERROR
+
+                if mode in json_api.JSON_MODES:
+                    import contextlib
+                    with contextlib.redirect_stdout(sys.stderr):
+                        payload = json_api.dispatch(mode, args)
+                    json_api.emit(payload)
+                    if payload.get("status") == 401:
+                        code = EXIT_AUTH
+                    elif payload.get("policy"):
+                        code = EXIT_POLICY
+                    else:
+                        code = EXIT_OK if payload.get("ok") else EXIT_USER_ERROR
+                    if not is_interactive:
+                        sys.exit(code)
+                    continue
+                json_api.emit({"ok": False, "error": f"Mode '{mode}' does not support --json."})
+                if not is_interactive:
+                    sys.exit(EXIT_USER_ERROR)
+                continue
+
             # Execute the corresponding function based on the mode
-            if mode == "manual":
+            if mode == "agent-eval":
+                from .agent import json_api
+                from .agent.evals import run_evals
+                from .agent.exit_codes import EXIT_OK, EXIT_USER_ERROR
+
+                import contextlib
+                with contextlib.redirect_stdout(sys.stderr):
+                    result = run_evals()
+                json_api.emit(result)
+                if not is_interactive:
+                    sys.exit(EXIT_OK if result["ok"] else EXIT_USER_ERROR)
+            elif mode == "mcp-server":
+                from .agent.mcp_server import run_server
+
+                run_server()
+            elif mode == "manual":
                 show_manual()
             elif mode == "help":
                 show_help_for_mode("")
@@ -713,12 +754,15 @@ def main():
         print_info("PyGitUp interrupted by user. Exiting...")
         sys.exit(0)
     except Exception as e:
+        from .agent.exit_codes import CODE_NAMES, exit_code_for_exception
+
+        code = exit_code_for_exception(e)
         if os.environ.get("PYGITUP_DEBUG"):
             import traceback
             traceback.print_exc()
-        print_error(f"A critical error occurred: {e}")
+        print_error(f"A critical error occurred ({CODE_NAMES[code]}): {e}")
         print_info("Set PYGITUP_DEBUG=1 for a full traceback, or report at: https://github.com/frederickabrah/PyGitUp/issues")
-        sys.exit(1)
+        sys.exit(code)
 
 if __name__ == "__main__":
     main()

@@ -16,6 +16,9 @@ setup(
         'beautifulsoup4>=4.12.0,<5',
         'cryptography>=41.0.0,<45',
     ],
+    extras_require={
+        'mcp': ['mcp>=1.0.0'],
+    },
     entry_points={
         'console_scripts': [
             'pygitup=pygitup.main:main',

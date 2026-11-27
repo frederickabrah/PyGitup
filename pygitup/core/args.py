@@ -18,7 +18,7 @@ Examples:
     
     parser.add_argument(
         "--mode",
-        choices=["project", "file", "batch", "template", "release", "multi-repo", "scan-todos", "offline-queue", "process-queue", "request-review", "smart-push", "generate-docs", "analytics", "configure", "accounts", "branch", "stash", "tag", "cherry-pick", "gist", "webhook", "actions", "pr", "audit", "visibility", "repo-info", "delete-repo", "bulk-mgmt", "migrate", "fork-intel", "ai-commit", "ai-diagnostic", "ssh-setup", "tui", "security-scan", "token-health", "supply-chain", "generate-sbom", "rotate-token", "issue-triage", "undo-commit", "purge-file", "purge-string", "edit-history", "remediation-help", "install-hook", "uninstall-hook", "remediate-secrets", "manual", "help"],
+        choices=["project", "file", "batch", "template", "release", "multi-repo", "scan-todos", "offline-queue", "process-queue", "request-review", "smart-push", "generate-docs", "analytics", "configure", "accounts", "branch", "stash", "tag", "cherry-pick", "gist", "webhook", "actions", "pr", "audit", "visibility", "repo-info", "delete-repo", "bulk-mgmt", "migrate", "fork-intel", "ai-commit", "ai-diagnostic", "ssh-setup", "tui", "security-scan", "token-health", "supply-chain", "generate-sbom", "rotate-token", "issue-triage", "undo-commit", "purge-file", "purge-string", "edit-history", "remediation-help", "install-hook", "uninstall-hook", "remediate-secrets", "manual", "help", "agent-eval", "mcp-server"],
         help="Operation mode"
     )
 
@@ -162,5 +162,6 @@ Examples:
     parser.add_argument("--config", help="Path to configuration file")
     parser.add_argument("--batch", action="store_true", help="Run in batch mode (used internally)")
     parser.add_argument("--dry-run", action="store_true", help="Simulate the execution of the command without making any changes.")
+    parser.add_argument("--json", action="store_true", help="Emit color-free structured JSON for supported read-only modes.")
 
     return parser

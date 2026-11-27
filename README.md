@@ -218,6 +218,29 @@ frederickabrah/awesome-gemini-cli        |  51%   | Needs Work
 
 ---
 
+## 🤝 Agent Surface
+
+PyGitUp exposes a structured, read-only API for AI agents.
+
+```bash
+# Machine-readable output (color-free, stable schema)
+pygitup --json --mode repo-info --url https://github.com/owner/repo
+pygitup --json --mode security-scan --path .
+
+# Ten deterministic, offline agent evals
+pygitup --mode agent-eval
+
+# Optional MCP server (7 read-only tools + 1 dry-run PR tool)
+pip install pygitup[mcp]
+pygitup --mode mcp-server
+```
+
+- **Exit codes:** `0` ok · `1` user error · `2` auth · `3` policy refusal · `4` network · `5` internal.
+- Write tools are disabled unless `PYGITUP_MCP_ALLOW_WRITE=1`; real PR creation also requires `confirmation="CREATE PR owner/repo"` and is dry-run by default.
+- All tool results pass through the same redaction boundary as the AI features.
+
+---
+
 ## 📁 Configuration
 
 ### **Multi-Profile Support**
