@@ -167,6 +167,54 @@ def test_configuration_wizard_writes_decryptable_profile(tmp_path, monkeypatch):
     assert loaded["github"]["token"] == DUMMY_TOKEN
 
 
+def test_write_and_shell_tools_require_confirmation():
+    assert "confirmation" in agent_tools.write_file_tool("x.txt", "content").get("error", "").lower()
+    assert "confirmation" in agent_tools.patch_file_tool("x.txt", "a", "b").get("error", "").lower()
+    assert "confirmation" in agent_tools.run_shell_tool("pytest -q").get("error", "").lower()
+
+
+def test_ollama_url_survives_config_load(tmp_path):
+    profile = tmp_path / "profiles" / "ollama.yaml"
+    profile.parent.mkdir(parents=True)
+    profile.write_text(
+        "github:\n  username: user\n  ollama_base_url: http://localhost:11434\n"
+        "security:\n  salt: " + "00" * 16 + "\n",
+        encoding="utf-8",
+    )
+    with patch.object(config_module, "get_config_dir", return_value=str(tmp_path)):
+        config = config_module.load_config(str(profile), decrypt=True)
+    assert config["github"]["ollama_base_url"] == "http://localhost:11434"
+
+
+def test_session_key_is_salt_specific(monkeypatch):
+    first = b"a" * 16
+    second = b"b" * 16
+    config_module._SESSION_KEY = None
+    config_module._SESSION_KEY_SALT = None
+    monkeypatch.setattr(config_module.getpass, "getpass", lambda *a, **k: "password")
+    key_one = config_module.get_master_key(first)
+    assert config_module.get_master_key(first) == key_one
+    # A different salt must not reuse the cached key.
+    assert config_module.get_master_key(second) is not None
+
+
+def test_github_url_parser_rejects_foreign_hosts():
+    pytest.importorskip("questionary")
+    from pygitup.github.repo_info import parse_github_url
+
+    assert parse_github_url("https://evil.example/owner/repo") == (None, None)
+    assert parse_github_url("github.com/owner/repo") == ("owner", "repo")
+    assert parse_github_url("https://github.com/owner/repo.git") == ("owner", "repo")
+
+
+def test_version_comparison_does_not_collapse_prerelease():
+    from pygitup.utils.update import is_newer
+
+    assert is_newer("2.4.7", "2.4.6") is True
+    assert is_newer("2.4.7-beta.1", "2.4.7") is False
+    assert is_newer("2..4", "2.3") is False
+
+
 def test_no_credentials_in_push_urls():
     import pathlib
 

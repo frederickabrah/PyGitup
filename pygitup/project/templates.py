@@ -330,8 +330,10 @@ def get_template_input(config, args=None):
     
     console.print(table)
     
-    choice = input("\n👉 Enter Template ID or Name: ").strip()
-    
+    choice = (getattr(args, "template", None) if args else None)
+    if not choice:
+        choice = input("\n👉 Enter Template ID or Name: ").strip()
+
     # Resolve choice
     selected_name = None
     if choice.isdigit():
@@ -340,21 +342,35 @@ def get_template_input(config, args=None):
             selected_name = list(PROJECT_TEMPLATES.keys())[idx]
     elif choice in PROJECT_TEMPLATES:
         selected_name = choice
-        
+
     if not selected_name:
         print_error("Invalid selection.")
         return None, None, None, None
 
-    repo_name = input("📦 Target Repository Name: ").strip()
-    description = input("📝 Short Description: ").strip() or PROJECT_TEMPLATES[selected_name]["description"]
-    is_private = input("🔒 Make Private? (y/n) [y]: ").lower() != 'n'
-    
+    repo_name = (getattr(args, "repo", None) if args else None)
+    if not repo_name:
+        repo_name = input("📦 Target Repository Name: ").strip()
+    description = (getattr(args, "description", None) if args else None)
+    if not description:
+        description = input("📝 Short Description: ").strip()
+    description = description or PROJECT_TEMPLATES[selected_name]["description"]
+
+    is_private = getattr(args, "private", None) if args else None
+    if is_private is None:
+        is_private = input("🔒 Make Private? (y/n) [y]: ").lower() != 'n'
+
     variables = {
         "PROJECT_NAME": repo_name,
         "DESCRIPTION": description,
         "AUTHOR": get_github_username(config)
     }
-    
+    raw_variables = getattr(args, "variables", None) if args else None
+    if raw_variables:
+        for pair in raw_variables.split(","):
+            if "=" in pair:
+                key, value = pair.split("=", 1)
+                variables[key.strip()] = value.strip()
+
     return selected_name, repo_name, variables, is_private
 
 def core_deploy_template(template_name, repo_name, description, is_private, github_username, github_token, config):
@@ -401,9 +417,14 @@ def core_deploy_template(template_name, repo_name, description, is_private, gith
 
 def create_project_from_template(github_username, github_token, config, args=None):
     """CLI Wrapper for template orchestration."""
+    if args and getattr(args, "dry_run", False):
+        print_info("*** Dry Run Mode: No changes will be made. ***")
+        print_info("Would create a project from the selected template.")
+        return
+
     template_name, repo_name, variables, is_private = get_template_input(config, args)
     if not template_name: return
-    
+
     print_info(f"Building {template_name} architecture...")
     success, msg = core_deploy_template(template_name, repo_name, variables["DESCRIPTION"], is_private, github_username, github_token, config)
     

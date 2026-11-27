@@ -35,7 +35,7 @@ def get_release_input(config, args, github_username, github_token):
         # Validate version BEFORE collecting notes
         while True:
             version = input("Enter version tag (e.g., v1.0.0): ").strip()
-            if not version.startswith('v') and not version[0].isdigit():
+            if not version or (not version.startswith('v') and not version[0].isdigit()):
                 print_error("Version should start with 'v' or a number (e.g., v1.0.0)")
                 continue
             # Check if version already exists

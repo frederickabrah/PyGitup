@@ -92,20 +92,35 @@ def remediate_secrets_workflow(config=None):
         choice = input("\n👉 Action [1]: ") or "1"
         
         if choice == '1':
-            # Extract the secret string if possible, or ask user to confirm
-            # Never echo full secret as default input hint
-            secret_to_purge = input(f"Confirm exact string to redact (masked default: {_mask_secret(finding.code)} - press Enter to use detected value, or paste exact value): ") or finding.code
+            # Findings store a redacted placeholder, never the secret itself.
+            # The operator must supply the exact literal and we verify it is
+            # actually present in history before any rewrite happens.
+            import getpass
+            secret_to_purge = getpass.getpass(
+                "Paste the EXACT secret string to purge (input hidden): "
+            ).strip()
             if len(secret_to_purge) < 8:
-                print_error("String too short to safely purge automatically. Please enter it manually.")
-                secret_to_purge = input("Enter exact secret string: ")
+                print_error("String too short to safely purge automatically.")
+                continue
             try:
                 _validate_secret_string(secret_to_purge)
             except ValueError as e:
                 print_error(str(e))
                 continue
-            
-            if secret_to_purge:
-                purge_string_from_history(secret_to_purge)
+
+            try:
+                check = subprocess.run(
+                    ["git", "log", "--all", "--oneline", "-S", secret_to_purge],
+                    capture_output=True, text=True,
+                )
+                if check.returncode != 0 or not check.stdout.strip():
+                    print_error("That literal does not appear in repository history. Nothing was rewritten.")
+                    continue
+            except Exception as e:
+                print_error(f"Could not verify secret in history: {e}")
+                continue
+
+            purge_string_from_history(secret_to_purge)
         
         elif choice == '2':
             purge_file_from_history(finding.file)

@@ -13,7 +13,12 @@ def generate_ssh_key(email):
     """
     home_dir = os.path.expanduser("~")
     ssh_dir = os.path.join(home_dir, ".ssh")
-    os.makedirs(ssh_dir, exist_ok=True)
+    os.makedirs(ssh_dir, mode=0o700, exist_ok=True)
+    try:
+        if os.name != "nt":
+            os.chmod(ssh_dir, 0o700)
+    except OSError:
+        pass
 
     print("\n[bold]Select Key Algorithm:[/bold]")
     print("1: [cyan]Ed25519[/cyan] (Modern, recommended)")
@@ -156,7 +161,9 @@ def run_local_sast_scan(directory):
     """Scans Python code using AST analysis for semantic security flaws."""
     print_info(f"Initiating AST-based SAST scan in {directory}...")
     vulnerabilities = []
-    
+    skipped = 0
+    scanned = 0
+
     for root, _, files in os.walk(directory):
         for file in files:
             if file.endswith('.py'):
@@ -164,14 +171,20 @@ def run_local_sast_scan(directory):
                 try:
                     with open(path, 'r', encoding='utf-8') as f:
                         tree = ast.parse(f.read(), filename=path)
-                        visitor = SASTVisitor()
-                        visitor.visit(tree)
-                        for v in visitor.vulnerabilities:
-                            v['file'] = path
-                            vulnerabilities.append(v)
-                except Exception:
-                    pass # Skip unparsable files
-    
+                    scanned += 1
+                    visitor = SASTVisitor()
+                    visitor.visit(tree)
+                    for v in visitor.vulnerabilities:
+                        v['file'] = path
+                        vulnerabilities.append(v)
+                except (OSError, UnicodeError, SyntaxError):
+                    skipped += 1
+
+    if skipped:
+        print_warning(f"SAST skipped {skipped} unreadable/unparsable file(s). Scan is incomplete.")
+    if scanned == 0 and skipped == 0:
+        print_info("No Python files found for AST analysis.")
+
     if vulnerabilities:
         print_error(f"ALERT: {len(vulnerabilities)} potential vulnerabilities found via AST Analysis.")
         table = Table(title="AST Security Findings", box=box.ROUNDED)

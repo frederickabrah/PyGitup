@@ -59,7 +59,9 @@ def manage_branches(args):
                 print_error("Invalid branch name.")
                 return
             print_info(f"Switching to branch: {branch_name}")
-            subprocess.run(["git", "checkout", "--", branch_name], check=True)
+            # `--` turns the argument into a pathspec, not a branch name.
+            # _validate_branch_name() already rejects leading dashes.
+            subprocess.run(["git", "checkout", branch_name], check=True)
             print_success(f"Switched to branch '{branch_name}'.")
     except subprocess.CalledProcessError as e:
         print_error(f"Git command failed: {e}")

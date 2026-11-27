@@ -102,6 +102,9 @@ class SecurityFinding:
     cwe_id: str = ""
     cvss_score: float = 0.0
     timestamp: str = field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
+    ai_enhanced: bool = False
+    ai_analysis: str = ""
+    ai_remediation: str = ""
 
 
 @dataclass
@@ -1213,6 +1216,12 @@ def run_comprehensive_security_scan(directory: str = ".", include_deps: bool = T
                     enhanced = enhance_finding_with_ai(finding_dict, config)
                     if enhanced.get("ai_enhanced"):
                         enhanced_count += 1
+                        finding.ai_enhanced = True
+                        finding.ai_analysis = json.dumps(enhanced.get("ai_analysis", ""))
+                        finding.ai_remediation = str(enhanced.get("ai_remediation", ""))
+                        new_severity = enhanced.get("severity")
+                        if new_severity in {"critical", "high", "medium", "low"}:
+                            finding.severity = new_severity
                 if enhanced_count > 0:
                     print_success(f"AI enhanced {enhanced_count} findings")
             else:

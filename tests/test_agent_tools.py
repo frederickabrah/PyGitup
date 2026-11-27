@@ -19,7 +19,7 @@ class TestAgentTools(unittest.TestCase):
         content = "Hello, Agent!"
         
         # Test writing
-        res = write_file_tool(path, content)
+        res = write_file_tool(path, content, confirmed=True)
         self.assertEqual(res["status"], "success")
         self.assertTrue(os.path.exists(path))
         
@@ -34,16 +34,16 @@ class TestAgentTools(unittest.TestCase):
         self.assertIn("error", res)
         self.assertIn("Security Violation", res["error"])
 
-        res = write_file_tool(path, "malicious")
+        res = write_file_tool(path, "malicious", confirmed=True)
         self.assertIn("error", res)
         self.assertIn("Security Violation", res["error"])
 
     def test_patch_file_tool(self):
         path = "patch_test.txt"
         content = "Line 1\nLine 2\nLine 3"
-        write_file_tool(path, content)
-        
-        res = patch_file_tool(path, "Line 2", "Line Two Updated")
+        write_file_tool(path, content, confirmed=True)
+
+        res = patch_file_tool(path, "Line 2", "Line Two Updated", confirmed=True)
         self.assertEqual(res["status"], "success")
         
         res = read_file_tool(path)
@@ -51,11 +51,11 @@ class TestAgentTools(unittest.TestCase):
 
         def test_list_files_tool(self):
 
-            write_file_tool("file1.py", "print(1)")
+            write_file_tool("file1.py", "print(1)", confirmed=True)
 
             os.makedirs("subdir", exist_ok=True)
 
-            write_file_tool("subdir/file2.txt", "content")
+            write_file_tool("subdir/file2.txt", "content", confirmed=True)
 
         
 

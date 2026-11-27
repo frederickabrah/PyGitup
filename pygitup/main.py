@@ -23,38 +23,72 @@ from .utils.update import check_for_updates
 from .utils.hooks import install_pre_commit_hook, uninstall_pre_commit_hook
 
 # Interactive-only features pull in questionary/textual. A pre-commit hook
-# must still be able to run --mode security-scan without those extras.
-try:
-    from .github.pull_requests import manage_pull_requests, request_code_review
-    from .git.branch import manage_branches
-    from .git.stash import manage_stashes
-    from .git.tag import manage_tags
-    from .git.cherry_pick import cherry_pick_commit
-    from .github.gists import manage_gists
-    from .github.webhooks import manage_webhooks
-    from .github.actions import manage_actions
-    from .github.repo import manage_repo_visibility, delete_repository
-    from .github.repo_info import get_detailed_repo_info, get_fork_intelligence, parse_github_url
-    from .ui.app import run_tui
-except ImportError as exc:
-    _optional_error = str(exc)
-
-    def _unavailable(*args, **kwargs):
-        from .utils.ui import print_error as _print_error
-        _print_error(
-            f"This feature requires optional dependencies ({_optional_error}). "
+# must still be able to run --mode security-scan without those extras. Each
+# import is isolated so one missing extra does not disable every mode.
+def _unavailable(feature, error):
+    def _fail(*args, **kwargs):
+        print_error(
+            f"{feature} unavailable ({error}). "
             "Install all requirements with: pip install -r requirements.txt"
         )
+    return _fail
 
-    manage_pull_requests = request_code_review = _unavailable
-    manage_branches = manage_stashes = manage_tags = cherry_pick_commit = _unavailable
-    manage_gists = manage_webhooks = manage_actions = _unavailable
-    manage_repo_visibility = delete_repository = _unavailable
-    get_detailed_repo_info = get_fork_intelligence = _unavailable
+
+try:
+    from .github.pull_requests import manage_pull_requests, request_code_review
+except ImportError as exc:
+    manage_pull_requests = request_code_review = _unavailable("Pull requests", exc)
+
+try:
+    from .git.branch import manage_branches
+except ImportError as exc:
+    manage_branches = _unavailable("Branch management", exc)
+
+try:
+    from .git.stash import manage_stashes
+except ImportError as exc:
+    manage_stashes = _unavailable("Stash management", exc)
+
+try:
+    from .git.tag import manage_tags
+except ImportError as exc:
+    manage_tags = _unavailable("Tag management", exc)
+
+try:
+    from .git.cherry_pick import cherry_pick_commit
+except ImportError as exc:
+    cherry_pick_commit = _unavailable("Cherry-pick", exc)
+
+try:
+    from .github.gists import manage_gists
+except ImportError as exc:
+    manage_gists = _unavailable("Gists", exc)
+
+try:
+    from .github.webhooks import manage_webhooks
+except ImportError as exc:
+    manage_webhooks = _unavailable("Webhooks", exc)
+
+try:
+    from .github.actions import manage_actions
+except ImportError as exc:
+    manage_actions = _unavailable("Actions", exc)
+
+try:
+    from .github.repo import manage_repo_visibility, delete_repository
+except ImportError as exc:
+    manage_repo_visibility = delete_repository = _unavailable("Repository management", exc)
+
+try:
+    from .github.repo_info import get_detailed_repo_info, get_fork_intelligence, parse_github_url
+except ImportError as exc:
+    get_detailed_repo_info = get_fork_intelligence = _unavailable("Repository info", exc)
     parse_github_url = lambda url: (None, None)
 
-    def run_tui():
-        _unavailable()
+try:
+    from .ui.app import run_tui
+except ImportError as exc:
+    run_tui = _unavailable("TUI", exc)
 
 # =============================================================================
 # INLINE HELP SYSTEM
@@ -219,6 +253,11 @@ def main():
         parser = create_parser()
         args = parser.parse_args()
 
+        # Positional subcommands (`pygitup branch list`) are real modes. Without
+        # this mapping they silently opened the interactive menu instead.
+        if not args.mode and getattr(args, "subcommand", None):
+            args.mode = args.subcommand
+
         # Handle manual/help modes immediately - no config needed
         if args.mode == "manual":
             show_manual()
@@ -328,6 +367,14 @@ def main():
                     if not is_interactive:
                         return
                     continue
+                # Seed local expiry tracking; the /user endpoint does not expose
+                # fine-grained token expiry, so unregistered tokens are always
+                # reported as non-expiring.
+                from .utils.token_manager import get_token_tracker
+                from .utils.token_manager import generate_token_fingerprint
+                tracker = get_token_tracker()
+                if generate_token_fingerprint(github_token) not in tracker.tracking_data:
+                    tracker.register_token(github_token, github_username, "Registered on first use")
                 if not offline_queue_done and mode != "process-queue":
                     process_offline_queue(github_username, github_token, config)
                     offline_queue_done = True
@@ -524,14 +571,21 @@ def main():
                     print_error("No GitHub token found. Please configure your credentials.")
             elif mode == "supply-chain":
                 print_info("📦 Running Supply Chain Security Scan...")
-                results = run_supply_chain_scan(output_sbom=False)
+                run_supply_chain_scan(output_sbom=False)
             elif mode == "generate-sbom":
                 print_info("📄 Generating Software Bill of Materials...")
-                print("\nSelect format:")
-                print("1: SPDX (JSON)")
-                print("2: CycloneDX (JSON)")
-                print("3: Both")
-                sbom_choice = input("\n👉 Choice [1]: ") or "1"
+                sbom_format = getattr(args, "sbom_format", None)
+                if not sbom_format:
+                    if non_interactive or not getattr(sys.stdin, "isatty", lambda: False)():
+                        sbom_format = "spdx"
+                    else:
+                        print("\nSelect format:")
+                        print("1: SPDX (JSON)")
+                        print("2: CycloneDX (JSON)")
+                        print("3: Both")
+                        choice_value = input("\n👉 Choice [1]: ") or "1"
+                        sbom_format = {"1": "spdx", "2": "cyclonedx", "3": "both"}.get(choice_value, "spdx")
+                sbom_choice = {"spdx": "1", "cyclonedx": "2", "both": "3"}[sbom_format]
                 
                 # Get current directory
                 current_dir = os.getcwd()
@@ -659,8 +713,11 @@ def main():
         print_info("PyGitUp interrupted by user. Exiting...")
         sys.exit(0)
     except Exception as e:
+        if os.environ.get("PYGITUP_DEBUG"):
+            import traceback
+            traceback.print_exc()
         print_error(f"A critical error occurred: {e}")
-        print_info("Please report this bug at: https://github.com/frederickabrah/PyGitUp/issues")
+        print_info("Set PYGITUP_DEBUG=1 for a full traceback, or report at: https://github.com/frederickabrah/PyGitUp/issues")
         sys.exit(1)
 
 if __name__ == "__main__":

@@ -115,31 +115,36 @@ def get_project_directory_input(config, args=None, github_username=None, github_
     return project_path, repo_name, repo_description, is_private
 
 def initialize_git_repository(project_path):
-    """Initializes a git repository in the specified directory."""
+    """Initializes a git repository in the specified directory without changing CWD."""
     try:
-        os.chdir(project_path)
-        print_info(f"Changed directory to {project_path}")
-        if not os.path.isdir(".git"):
-            # Use list-based args for safety
-            subprocess.run(["git", "init"], check=True, capture_output=True)
+        git_dir = os.path.join(project_path, ".git")
+        if not os.path.isdir(git_dir):
+            subprocess.run(["git", "init"], cwd=project_path, check=True, capture_output=True)
             print_success("Initialized empty Git repository.")
         else:
             print_info("This is already a git repository.")
-        
-        subprocess.run(["git", "add", "."], check=True, capture_output=True)
+
+        subprocess.run(["git", "add", "."], cwd=project_path, check=True, capture_output=True)
         print_info("Staged all files.")
-        
-        status_result = subprocess.run(["git", "status", "--porcelain"], capture_output=True, text=True)
+
+        status_result = subprocess.run(
+            ["git", "status", "--porcelain"], cwd=project_path,
+            capture_output=True, text=True, check=True,
+        )
         if status_result.stdout:
-             subprocess.run(["git", "commit", "-m", "Initial commit via PyGitUp"], check=True, capture_output=True)
-             print_success("Committed files.")
+            subprocess.run(
+                ["git", "commit", "-m", "Initial commit via PyGitUp"],
+                cwd=project_path, check=True, capture_output=True,
+            )
+            print_success("Committed files.")
         else:
             print_info("No changes to commit. Working tree clean.")
         return True, "Git repository initialized and committed."
     except FileNotFoundError:
         return False, f"Error: The directory '{project_path}' does not exist."
     except subprocess.CalledProcessError as e:
-        return False, f"Git operation failed: {e.stderr.strip() if e.stderr else str(e)}"
+        stderr = e.stderr.decode("utf-8", errors="replace") if isinstance(e.stderr, bytes) else e.stderr
+        return False, f"Git operation failed: {stderr.strip() if stderr else str(e)}"
 
 def create_or_get_github_repository(repo_name, repo_description, is_private, github_username, github_token):
     """Creates a new repository on GitHub or confirms an existing one."""
@@ -173,7 +178,7 @@ def push_to_github(repo_name, github_username, github_token):
         set_clean_remote(safe_remote_url)
 
         # 2. Ensure we are on 'main'.
-        subprocess.run(["git", "branch", "-M", "main"], check=True, capture_output=True)
+        subprocess.run(["git", "branch", "-M", "main"], check=True, capture_output=True, text=True)
 
         # 3. Push with the token supplied out-of-band. No --force.
         print_info("Pushing to GitHub (Authenticated Session)...")
@@ -183,7 +188,10 @@ def push_to_github(repo_name, github_username, github_token):
         print_success("Pushed to GitHub successfully.")
         return True, "Pushed to GitHub successfully."
     except subprocess.CalledProcessError as e:
-        error_msg = (e.stderr or e.stdout or str(e)).strip()
+        error_msg = e.stderr or e.stdout or str(e)
+        if isinstance(error_msg, bytes):
+            error_msg = error_msg.decode("utf-8", errors="replace")
+        error_msg = error_msg.strip()
         lowered = error_msg.lower()
         if "authentication failed" in lowered or "invalid username or password" in lowered:
             print_error("Authentication failed. Please check your GitHub token.")
@@ -257,18 +265,24 @@ def upload_project_directory(github_username, github_token, config, args=None):
 
     # Removed automatic SBOM generation - users can use Option 38 manually if needed
 
-    success, data_or_msg = create_or_get_github_repository(repo_name, repo_description, is_private, github_username, github_token)
-    if not success:
-        print_error(data_or_msg)
-        return False
-        
-    success, msg = push_to_github(repo_name, github_username, github_token)
-    if not success:
-        print_error(msg)
-        return False
-        
-    print_info(f"You can find your repository at: https://github.com/{github_username}/{repo_name}")
-    return True
+    original_cwd = os.getcwd()
+    try:
+        success, data_or_msg = create_or_get_github_repository(repo_name, repo_description, is_private, github_username, github_token)
+        if not success:
+            print_error(data_or_msg)
+            return False
+
+        # Git operations in push_to_github run in the current directory.
+        os.chdir(project_path)
+        success, msg = push_to_github(repo_name, github_username, github_token)
+        if not success:
+            print_error(msg)
+            return False
+
+        print_info(f"You can find your repository at: https://github.com/{github_username}/{repo_name}")
+        return True
+    finally:
+        os.chdir(original_cwd)
 
 def get_single_file_input(config, args=None):
     """Gets user input for the file upload details."""
@@ -473,7 +487,10 @@ def upload_batch_files(github_username, github_token, config, args=None):
     if args and args.dry_run:
         print_info("*** Dry Run Mode: No changes will be made. ***")
         files, repo_name, repo_base_path, commit_message = get_batch_files_input(config, args)
-        print_info(f"Would upload {len(files)} files to {repo_name} in batch.")
+        if not files:
+            print_info("No files selected; nothing to upload.")
+        else:
+            print_info(f"Would upload {len(files)} files to {repo_name} in batch.")
         return
 
     files, repo_name, repo_base_path, commit_message = get_batch_files_input(config, args)

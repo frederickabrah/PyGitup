@@ -1,11 +1,29 @@
 
 import os
 import json
+import tempfile
 from datetime import datetime
 
 from ..github.api import update_file
 from .security import check_is_sensitive
 from .ui import print_success, print_error, print_info, print_header, print_warning
+
+
+def _write_queue_file(path, queue):
+    """Atomically write the offline queue with owner-only permissions."""
+    directory = os.path.dirname(path) or "."
+    fd, temp_path = tempfile.mkstemp(dir=directory, prefix=".queue-", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w") as f:
+            json.dump(queue, f, indent=2)
+        if os.name != "nt":
+            os.chmod(temp_path, 0o600)
+        os.replace(temp_path, path)
+        temp_path = None
+    finally:
+        if temp_path and os.path.exists(temp_path):
+            os.unlink(temp_path)
+
 
 def queue_offline_commit(config, args=None):
     """Queue a commit for when online with styled output."""
@@ -62,13 +80,7 @@ def queue_offline_commit(config, args=None):
     
     # Save queue
     try:
-        with open(queue_file, 'w') as f:
-            json.dump(queue, f, indent=2)
-        try:
-            if os.name != 'nt':
-                os.chmod(queue_file, 0o600)
-        except Exception:
-            pass
+        _write_queue_file(queue_file, queue)
         print_success("Commit queued for next online session.")
         print_info(f"Queue file: {queue_file}")
     except Exception as e:
@@ -102,7 +114,7 @@ def process_offline_queue(github_username, github_token, config, args=None):
         return
     
     # Filter for queued entries
-    queued_entries = [e for e in queue if e["status"] == "queued"]
+    queued_entries = [e for e in queue if isinstance(e, dict) and e.get("status") == "queued"]
     if not queued_entries:
         return
 
@@ -111,7 +123,9 @@ def process_offline_queue(github_username, github_token, config, args=None):
     
     processed = 0
     for entry in queue:
-        if entry["status"] == "queued":
+        if not isinstance(entry, dict):
+            continue
+        if entry.get("status") == "queued":
             try:
                 # Read file content
                 if not os.path.exists(entry["file"]):
@@ -143,13 +157,7 @@ def process_offline_queue(github_username, github_token, config, args=None):
     
     # Save updated queue
     try:
-        with open(queue_file, 'w') as f:
-            json.dump(queue, f, indent=2)
-        try:
-            if os.name != 'nt':
-                os.chmod(queue_file, 0o600)
-        except Exception:
-            pass
+        _write_queue_file(queue_file, queue)
         print_success(f"Processed {processed} commits from queue.")
     except Exception as e:
         print_error(f"Error saving updated queue: {e}")

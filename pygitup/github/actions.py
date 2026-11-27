@@ -196,6 +196,18 @@ def manage_actions(args, github_username, github_token, config):
     action = args.action if hasattr(args, 'action') and args.action else None
     repo_name = args.repo if hasattr(args, 'repo') and args.repo else None
 
+    canonical_actions = {
+        "generate": "Generate CI/CD Workflow",
+        "generate-workflow": "Generate CI/CD Workflow",
+        "watch": "Watch Live Build",
+        "monitor": "Monitor Status & Metrics",
+        "trigger": "Trigger Workflow",
+        "enable": "Enable Workflow",
+        "disable": "Disable Workflow",
+    }
+    if action:
+        action = canonical_actions.get(str(action).lower(), action)
+
     if not action:
         print_header("CI/CD Control Center")
         action = questionary.select(
@@ -249,10 +261,14 @@ def manage_actions(args, github_username, github_token, config):
             print_error("No workflows found.")
             return
         
-        choices = [(w['name'], w['id']) for w in workflows]
-        w_choice = questionary.select("Select workflow to trigger", choices=choices).ask()
-        ref = input("Enter ref (branch/tag) [main]: ") or "main"
-        
+        workflow_id = getattr(args, "workflow_id", None)
+        if workflow_id:
+            w_choice = workflow_id
+        else:
+            choices = [(w['name'], w['id']) for w in workflows]
+            w_choice = questionary.select("Select workflow to trigger", choices=choices).ask()
+        ref = getattr(args, "ref", None) or input("Enter ref (branch/tag) [main]: ") or "main"
+
         trigger_url = f"{base_url}/workflows/{w_choice}/dispatches"
         github_request("POST", trigger_url, github_token, json={"ref": ref})
         print_success(f"Successfully triggered workflow run on {ref}")

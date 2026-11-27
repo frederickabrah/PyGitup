@@ -1,6 +1,7 @@
 
 import subprocess
 import os
+import platform
 from .api import upload_ssh_key
 from ..utils.security import generate_ssh_key
 from ..utils.ui import print_success, print_error, print_info, print_header, print_warning
@@ -29,7 +30,7 @@ def setup_ssh_infrastructure(config, github_token):
         print_warning("Could not add to ssh-agent automatically. Ensure the agent is running ('eval $(ssh-agent -s)').")
 
     # 3. Upload to GitHub
-    title = f"PyGitUp Key - {os.uname().nodename}"
+    title = f"PyGitUp Key - {platform.node()}"
     print_info(f"Uploading key to GitHub as '{title}'...")
     
     response = upload_ssh_key(github_token, title, public_key)

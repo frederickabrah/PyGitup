@@ -5,6 +5,7 @@ import time
 from .api import github_request, create_pull_request
 from ..utils.git_auth import run_git_with_token, set_clean_remote
 from ..utils.ui import print_success, print_error, print_info, print_warning, print_header
+from ..utils.validation import is_safe_path
 
 def manage_pull_requests(args, github_username, github_token):
     """Handle pull request management operations with rate-limiting support."""
@@ -85,6 +86,10 @@ def request_code_review(github_username, github_token, config, args=None):
 
     # Create a new branch for the review
     branch_name = f"review-{int(time.time())}"
+    original_branch_result = subprocess.run(
+        ["git", "rev-parse", "--abbrev-ref", "HEAD"], capture_output=True, text=True
+    )
+    original_branch = original_branch_result.stdout.strip() if original_branch_result.returncode == 0 else "main"
 
     try:
         # Create and switch to the new branch
@@ -98,8 +103,12 @@ def request_code_review(github_username, github_token, config, args=None):
             files = files_input.split(",") if files_input else []
 
         if files:
-            # Add the specified files to the branch
-            subprocess.run(["git", "add"] + files, check=True)
+            files = [f.strip() for f in files if f and f.strip()]
+            unsafe = [f for f in files if f.startswith("-") or not is_safe_path(f)]
+            if unsafe:
+                raise ValueError(f"Unsafe file paths rejected: {unsafe}")
+            # `--` prevents a filename beginning with '-' from becoming an option.
+            subprocess.run(["git", "add", "--"] + files, check=True)
             print_info(f"Added files to the branch: {files}")
 
             # Check if there are changes to commit
@@ -149,6 +158,9 @@ def request_code_review(github_username, github_token, config, args=None):
     except Exception as e:
         print_error(f"An error occurred: {e}")
     finally:
-        # Switch back to the main branch
-        subprocess.run(["git", "checkout", "main"], check=True)
-        print_info("Switched back to the main branch.")
+        # Restore the original branch without masking an earlier error.
+        try:
+            subprocess.run(["git", "checkout", original_branch], check=True, capture_output=True, text=True)
+            print_info(f"Switched back to the original branch ({original_branch}).")
+        except subprocess.CalledProcessError:
+            print_warning(f"Could not return to {original_branch}; please switch manually.")

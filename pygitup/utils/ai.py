@@ -71,6 +71,8 @@ def list_available_ai_models(api_key):
 
 def call_gemini_api(api_key, prompt, timeout=30):
     """Google Gemini API Caller."""
+    from .ai_validator import sanitize_for_ai
+    prompt = sanitize_for_ai(prompt)
     models = [
         ("gemini-3.1-pro-preview", "v1beta"),
         ("gemini-3-pro-preview", "v1beta"),
@@ -98,6 +100,8 @@ def call_gemini_api(api_key, prompt, timeout=30):
 
 def call_openai_api(api_key, prompt, timeout=30):
     """OpenAI API Caller with model rotation."""
+    from .ai_validator import sanitize_for_ai
+    prompt = sanitize_for_ai(prompt)
     models = ["gpt-4o", "gpt-4-turbo", "gpt-4"]
     for model in models:
         url = "https://api.openai.com/v1/chat/completions"
@@ -116,6 +120,8 @@ def call_openai_api(api_key, prompt, timeout=30):
 
 def call_anthropic_api(api_key, prompt, timeout=30):
     """Anthropic API Caller with model rotation."""
+    from .ai_validator import sanitize_for_ai
+    prompt = sanitize_for_ai(prompt)
     models = ["claude-3-5-sonnet-20240620", "claude-3-opus-20240229"]
     for model in models:
         url = "https://api.anthropic.com/v1/messages"
@@ -138,6 +144,8 @@ def call_anthropic_api(api_key, prompt, timeout=30):
 
 def call_ollama_api(base_url, prompt, timeout=60):
     """Local Ollama API Caller (SSRF-guarded, localhost only)."""
+    from .ai_validator import sanitize_for_ai
+    prompt = sanitize_for_ai(prompt)
     from urllib.parse import urlparse
     if not base_url:
         base_url = "http://localhost:11434"
@@ -435,7 +443,8 @@ def code_mentor_chat(api_key, query, code_context, history=None):
 def ai_diagnostics_workflow(config, command, tui_app=None):
     print_info(f"Running: {command}")
     from .agent_tools import run_shell_tool
-    res = run_shell_tool(command)
+    # User-initiated diagnostic; the command still passes the tool allowlist.
+    res = run_shell_tool(command, confirmed=True)
     if res.get('exit_code') == 0:
         return True
     return analyze_failed_log(config, str(res))

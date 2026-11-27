@@ -59,6 +59,15 @@ DEFAULT_CONFIG = {
 
 # Global cache for the session key so we don't ask for password on every single read
 _SESSION_KEY = None
+_SESSION_KEY_SALT = None
+
+
+def _register_session_key(key, salt):
+    """Cache a key together with the salt it was derived from."""
+    global _SESSION_KEY, _SESSION_KEY_SALT
+    _SESSION_KEY = key
+    _SESSION_KEY_SALT = salt
+
 
 def derive_key(password, salt):
     """Derives a strong key from a password using PBKDF2."""
@@ -72,16 +81,19 @@ def derive_key(password, salt):
     return base64.urlsafe_b64encode(kdf.derive(password.encode()))
 
 def get_master_key(salt):
-    """Retrieves or prompts for the master session key."""
-    global _SESSION_KEY
-    if _SESSION_KEY: return _SESSION_KEY
-    
-    # Securely prompt for password once per session
+    """Retrieves or prompts for the master session key.
+
+    A cached key is only valid for the salt it was derived from; reusing it for
+    a different profile silently decrypts nothing.
+    """
+    if _SESSION_KEY and _SESSION_KEY_SALT == salt:
+        return _SESSION_KEY
+
     print_warning("🔐 Vault Locked: Master Password required for this session.")
     password = getpass.getpass("🔑 Enter Master Password: ")
-    
-    _SESSION_KEY = derive_key(password, salt)
-    return _SESSION_KEY
+    key = derive_key(password, salt)
+    _register_session_key(key, salt)
+    return key
 
 def encrypt_data(data, salt):
     """Encrypts sensitive data with a password-derived key. Requires cryptography."""
@@ -165,7 +177,13 @@ def get_config_dir():
     config_dir = os.path.join(home, ".pygitup_config")
     profiles_dir = os.path.join(config_dir, "profiles")
     if not os.path.exists(profiles_dir):
-        os.makedirs(profiles_dir, exist_ok=True)
+        os.makedirs(profiles_dir, mode=0o700, exist_ok=True)
+    try:
+        if os.name != "nt":
+            os.chmod(config_dir, 0o700)
+            os.chmod(profiles_dir, 0o700)
+    except OSError:
+        pass
     return config_dir
 
 def _validate_profile_name(profile_name):
@@ -222,8 +240,9 @@ def set_active_profile(profile_name):
         with open(settings_path, 'w') as f:
             json.dump({"active_profile": profile_name}, f)
         # Clear session key on switch to force re-auth for new profile
-        global _SESSION_KEY
+        global _SESSION_KEY, _SESSION_KEY_SALT
         _SESSION_KEY = None
+        _SESSION_KEY_SALT = None
         os.environ.pop("PYGITUP_PASSWORD", None)
         return True, f"Switched to profile: {profile_name}"
     except Exception as e: return False, str(e)
@@ -264,18 +283,31 @@ def load_config(config_path=None, decrypt=True):
                             # For non-dict sections or new sections, just copy
                             config[section] = file_config[section]
 
-                    # Extract salt and decrypt only when requested.
+                    # Extract salt and decrypt only when requested. Any
+                    # failure must clear secrets; returning ciphertext as a
+                    # token would send gAAAA... as an Authorization header.
                     salt_hex = config.get("security", {}).get("salt", "")
+                    secret_fields = ("token", "ai_api_key", "openai_api_key", "anthropic_api_key")
                     if salt_hex and decrypt:
-                        salt = bytes.fromhex(salt_hex)
-                        config["github"]["token"] = decrypt_data(config["github"].get("token"), salt)
-                        config["github"]["ai_api_key"] = decrypt_data(config["github"].get("ai_api_key"), salt)
-                        config["github"]["openai_api_key"] = decrypt_data(config["github"].get("openai_api_key"), salt)
-                        config["github"]["anthropic_api_key"] = decrypt_data(config["github"].get("anthropic_api_key"), salt)
-                        # Ollama base URL is not sensitive usually, but we could encrypt it too
-                        config["github"]["ollama_base_url"] = decrypt_data(config["github"].get("ollama_base_url"), salt) or config["github"].get("ollama_base_url", "")
-        except Exception as e: 
+                        try:
+                            salt = bytes.fromhex(salt_hex)
+                        except ValueError:
+                            print_warning("Invalid vault salt in profile; encrypted fields cleared.")
+                            for field in secret_fields:
+                                config["github"][field] = ""
+                        else:
+                            raw_ollama_url = config["github"].get("ollama_base_url", "")
+                            for field in secret_fields:
+                                config["github"][field] = decrypt_data(config["github"].get(field), salt)
+                            # Stored as plaintext by the wizard: do not lose it
+                            # when Fernet rejects it.
+                            config["github"]["ollama_base_url"] = (
+                                decrypt_data(raw_ollama_url, salt) or raw_ollama_url
+                            )
+        except Exception as e:
             print_warning(f"Could not load config: {e}")
+            for field in ("token", "ai_api_key", "openai_api_key", "anthropic_api_key"):
+                config["github"][field] = ""
     return config
 
 def get_github_token(config):
@@ -373,7 +405,7 @@ def configuration_wizard(profile_name=None):
     else:
         salt = os.urandom(16)
         key = derive_key(password, salt)
-    _SESSION_KEY = key
+    _register_session_key(key, salt)
 
     config_to_save = copy.deepcopy(DEFAULT_CONFIG)
     config_to_save["github"]["ai_provider"] = ai_provider

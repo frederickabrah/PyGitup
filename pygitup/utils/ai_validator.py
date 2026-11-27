@@ -229,16 +229,40 @@ def get_hybrid_analysis(use_ai: bool = False, ai_provider: str = 'gemini',
 # =============================================================================
 
 _AI_SECRET_PATTERN = re.compile(
-    r"(?:ghp_|github_pat_|gho_|ghu_|ghs_|ghr_|sk_live_|rk_live_|AIza)"
-    r"[A-Za-z0-9_\-]{12,}"
+    r"(?:ghp_|github_pat_|gho_|ghu_|ghs_|ghr_|sk_live_|rk_live_|sk-|AKIA|AIza)"
+    r"[A-Za-z0-9_\-]{8,}"
+)
+
+_ASSIGNMENT_SECRET_PATTERN = re.compile(
+    r"(?i)\b(password|passwd|secret|token|api[_-]?key|authorization)\b\s*[:=]\s*[\"']?([^\s\"',;]+)"
+)
+
+_PEM_KEY_PATTERN = re.compile(
+    r"-----BEGIN [A-Z ]*PRIVATE KEY-----.*?-----END [A-Z ]*PRIVATE KEY-----",
+    re.DOTALL,
 )
 
 
-def _redact_for_ai(value: str) -> str:
-    """Defense in depth: never send a credential-shaped value to an AI provider."""
-    if not value:
+def sanitize_for_ai(value) -> str:
+    """Redact credential-shaped data before it leaves the process.
+
+    This is the single trust boundary for every AI egress path. It must be
+    idempotent so it can be applied at multiple layers safely.
+    """
+    if value is None:
         return ""
-    return _AI_SECRET_PATTERN.sub("[REDACTED]", str(value))
+    text = value if isinstance(value, str) else str(value)
+    text = _PEM_KEY_PATTERN.sub("[REDACTED PRIVATE KEY]", text)
+    text = _AI_SECRET_PATTERN.sub("[REDACTED]", text)
+    text = _ASSIGNMENT_SECRET_PATTERN.sub(
+        lambda match: f"{match.group(1)}=[REDACTED]", text
+    )
+    return text
+
+
+def _redact_for_ai(value: str) -> str:
+    """Backward-compatible alias for the shared AI sanitizer."""
+    return sanitize_for_ai(value)
 
 
 def analyze_with_ai(finding: dict, api_key: str, provider: str = 'gemini') -> Optional[dict]:

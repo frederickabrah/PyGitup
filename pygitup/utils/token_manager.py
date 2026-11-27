@@ -170,6 +170,7 @@ class TokenExpirationTracker:
     def __init__(self, storage_path: str = "~/.pygitup_config/token_tracking.json"):
         self.storage_path = os.path.expanduser(storage_path)
         self.tracking_data: Dict[str, Dict] = {}
+        self.rotation_history: List[TokenRotationRecord] = []
         self._load_tracking_data()
     
     def _load_tracking_data(self):
@@ -183,15 +184,23 @@ class TokenExpirationTracker:
             self.tracking_data = {}
     
     def _save_tracking_data(self):
-        """Save token tracking data to disk."""
+        """Save token tracking data atomically with owner-only permissions."""
+        import tempfile
+
+        directory = os.path.dirname(self.storage_path) or "."
         try:
-            os.makedirs(os.path.dirname(self.storage_path), exist_ok=True)
-            with open(self.storage_path, 'w') as f:
-                json.dump(self.tracking_data, f, indent=2)
-            
-            # Set restrictive permissions
-            if os.name != 'nt':
-                os.chmod(self.storage_path, 0o600)
+            os.makedirs(directory, mode=0o700, exist_ok=True)
+            fd, temp_path = tempfile.mkstemp(dir=directory, prefix=".token-tracking-", suffix=".tmp")
+            try:
+                with os.fdopen(fd, "w") as f:
+                    json.dump(self.tracking_data, f, indent=2)
+                if os.name != "nt":
+                    os.chmod(temp_path, 0o600)
+                os.replace(temp_path, self.storage_path)
+                temp_path = None
+            finally:
+                if temp_path and os.path.exists(temp_path):
+                    os.unlink(temp_path)
         except Exception as e:
             print_error(f"Could not save token tracking data: {e}")
     
@@ -381,7 +390,10 @@ class TokenExpirationTracker:
 
         for fingerprint, data in self.tracking_data.items():
             if data.get('expires_at'):
-                expires_at = datetime.fromisoformat(data['expires_at'])
+                try:
+                    expires_at = datetime.fromisoformat(data['expires_at'])
+                except ValueError:
+                    continue
                 # Make expires_at timezone-aware if it isn't
                 if expires_at.tzinfo is None:
                     expires_at = expires_at.replace(tzinfo=timezone.utc)
@@ -399,23 +411,38 @@ class TokenExpirationTracker:
         return sorted(expiring, key=lambda x: x['days_until_expiry'])
 
     def record_rotation(self, old_token: str, new_token: str, user: str, reason: str, success: bool, error: str = ""):
-        """Record a token rotation event."""
+        """Record a token rotation event without corrupting tracking state."""
         old_fingerprint = generate_token_fingerprint(old_token)
         new_fingerprint = generate_token_fingerprint(new_token)
+        now = datetime.now(timezone.utc)
 
-        # Update tracking data
+        self.rotation_history.append(TokenRotationRecord(
+            timestamp=now.isoformat(),
+            old_token_fingerprint=old_fingerprint,
+            new_token_fingerprint=new_fingerprint,
+            reason=reason,
+            user=user,
+            success=success,
+            error_message=error or None,
+        ))
+
+        # A failed rotation must leave the old tracking record intact.
+        if not success:
+            return
+
         if old_fingerprint in self.tracking_data:
-            old_data = self.tracking_data[old_fingerprint]
-
-            # Create new entry with incremented rotation count
+            old_data = dict(self.tracking_data[old_fingerprint])
+            old_data.pop('expires_at', None)
+            if old_data.get('token_type', '').startswith('personal_fine'):
+                old_data['expires_at'] = (
+                    now + timedelta(days=self.FINE_GRAINED_EXPIRY_DAYS)
+                ).isoformat()
             self.tracking_data[new_fingerprint] = {
                 **old_data,
-                'registered_at': datetime.now(timezone.utc).isoformat(),
+                'registered_at': now.isoformat(),
                 'rotation_count': old_data.get('rotation_count', 0) + 1,
                 'rotated_from': old_fingerprint,
             }
-
-            # Remove old entry
             del self.tracking_data[old_fingerprint]
 
         self._save_tracking_data()
@@ -428,7 +455,10 @@ class TokenExpirationTracker:
         to_remove = []
         for fingerprint, data in self.tracking_data.items():
             if data.get('expires_at'):
-                expires_at = datetime.fromisoformat(data['expires_at'])
+                try:
+                    expires_at = datetime.fromisoformat(data['expires_at'])
+                except ValueError:
+                    continue
                 # Make timezone-aware if needed
                 if expires_at.tzinfo is None:
                     expires_at = expires_at.replace(tzinfo=timezone.utc)
@@ -604,7 +634,7 @@ class TokenRotationManager:
 
             # Refresh the in-process session key so subsequent reads work.
             from pygitup.core import config as config_module
-            config_module._SESSION_KEY = key
+            config_module._register_session_key(key, salt)
 
             # Record rotation
             self.tracker.record_rotation(old_token, new_token, username, reason, True)
@@ -893,7 +923,7 @@ def force_update_token(new_token: str, username: str) -> Tuple[bool, str]:
         # Refresh the in-process session key; assigning to an imported name
         # would only rebind a local variable.
         from pygitup.core import config as config_module
-        config_module._SESSION_KEY = key
+        config_module._register_session_key(key, salt)
 
         print_success("Token updated successfully!")
         print_info("Please restart PyGitUp for changes to take effect.")

@@ -125,11 +125,13 @@ def create_git_checkpoint(message):
         print_warning(f"Safety Checkpoint failed: {e}")
         return None
 
-def write_file_tool(path, content):
+def write_file_tool(path, content, confirmed=False):
     """
     Writes content to a local file using an atomic operation.
     Prevents file corruption by writing to a temp file first.
     """
+    if not confirmed:
+        return {"error": "File writes require explicit user confirmation."}
     if not is_safe_path(path):
         return {"error": "Security Violation: Access denied to path outside workspace."}
     
@@ -237,8 +239,8 @@ def _pytest_args_allowed(extra):
             if arg.startswith(("--maxfail=", "-k", "-m", "--durations=")):
                 continue
             return False
-        if _contains_path_escape(arg):
-            return False
+        # Explicit file/node arguments import and execute repository code.
+        return False
     return True
 
 
@@ -288,20 +290,18 @@ def _is_shell_allowed(args):
 
 
 def _shell_env():
-    """Remove ambient credentials before running repository code."""
-    env = os.environ.copy()
-    for name in (
-        "GITHUB_TOKEN", "GH_TOKEN", "GEMINI_API_KEY", "OPENAI_API_KEY",
-        "ANTHROPIC_API_KEY", "PYGITUP_PASSWORD",
-    ):
-        env.pop(name, None)
+    """Run repository code with a minimal, credential-free environment."""
+    allowed = ("PATH", "HOME", "TMPDIR", "TEMP", "TMP", "LANG", "LC_ALL", "SYSTEMROOT")
+    env = {name: os.environ[name] for name in allowed if name in os.environ}
     env["PYTEST_DISABLE_PLUGIN_AUTOLOAD"] = "1"
     env["PYTHONDONTWRITEBYTECODE"] = "1"
     return env
 
 
-def run_shell_tool(command, is_background=False):
+def run_shell_tool(command, is_background=False, confirmed=False):
     """Executes a shell command safely with background support (allowlist only)."""
+    if not confirmed:
+        return {"error": "Shell execution requires explicit user confirmation."}
     try:
         try:
             args = shlex.split(command)
@@ -478,11 +478,13 @@ def git_manager_tool(action, params=""):
     except Exception as e:
         return {"error": str(e)}
 
-def patch_file_tool(path, search_text, replace_text):
+def patch_file_tool(path, search_text, replace_text, confirmed=False):
     """
     Performs a targeted edit with robust whitespace handling.
     Normalizes indentation to ensure matching even if the model has minor spacing errors.
     """
+    if not confirmed:
+        return {"error": "File patches require explicit user confirmation."}
     if not is_safe_path(path):
         return {"error": "Security Violation: Access denied."}
     try:
@@ -517,7 +519,7 @@ def patch_file_tool(path, search_text, replace_text):
         create_git_checkpoint(f"Before patch to {path}")
 
         # Atomic Write
-        return write_file_tool(path, new_content)
+        return write_file_tool(path, new_content, confirmed=True)
     except Exception as e:
         return {"error": str(e)}
 
@@ -557,13 +559,17 @@ def persistence_tool(action, key, value=None, scope="session"):
         return {"error": "Invalid scope."}
     if action == "set" and value is not None and len(str(value)) > 10000:
         return {"error": "Value too large."}
-    # Block secret-like keys from long-term fact storage
-    if action == "set" and scope == "fact":
+    # Both scopes are written to disk, so apply the secret guard to both.
+    from .ai_validator import sanitize_for_ai
+    secret_key_markers = ("token", "secret", "password", "api_key", "apikey", "auth")
+    if action == "set":
         lowk = key.lower()
-        if any(s in lowk for s in ("token", "secret", "password", "api_key", "apikey", "auth")):
-            return {"error": "Refusing to persist potential secret in facts."}
+        if any(marker in lowk for marker in secret_key_markers):
+            return {"error": "Refusing to persist potential secret."}
+        if value is not None and sanitize_for_ai(str(value)) != str(value):
+            return {"error": "Refusing to persist credential-shaped value."}
     config_dir = os.path.join(os.path.expanduser("~"), ".pygitup_config")
-    os.makedirs(config_dir, exist_ok=True)
+    os.makedirs(config_dir, mode=0o700, exist_ok=True)
 
     state_file = os.path.join(config_dir, "agent_memory.json")
     memory = {"session": {}, "facts": {}, "last_updated": time.time()}
@@ -571,21 +577,29 @@ def persistence_tool(action, key, value=None, scope="session"):
     if os.path.exists(state_file):
         try:
             with open(state_file, 'r') as f:
-                memory.update(json.load(f))
-        except: pass
+                loaded = json.load(f)
+            if isinstance(loaded, dict):
+                memory.update(loaded)
+        except (json.JSONDecodeError, OSError):
+            pass
 
     target = memory["facts"] if scope == "fact" else memory["session"]
 
     if action == "set":
         target[key] = value
         memory["last_updated"] = time.time()
-        with open(state_file, 'w') as f:
-            json.dump(memory, f, indent=4)
+        import tempfile
+        fd, temp_path = tempfile.mkstemp(dir=config_dir, prefix=".agent-memory-", suffix=".tmp")
         try:
-            if os.name != 'nt':
-                os.chmod(state_file, 0o600)
-        except Exception:
-            pass
+            with os.fdopen(fd, "w") as f:
+                json.dump(memory, f, indent=4)
+            if os.name != "nt":
+                os.chmod(temp_path, 0o600)
+            os.replace(temp_path, state_file)
+            temp_path = None
+        finally:
+            if temp_path and os.path.exists(temp_path):
+                os.unlink(temp_path)
         return {"status": "memory_updated", "scope": scope, "key": key}
     elif action == "get":
         return {"key": key, "value": target.get(key, "Not found"), "scope": scope}
@@ -920,15 +934,22 @@ def execute_agent_tool(name, arguments, confirmed=False):
     elif name == "persistence":
         return persistence_tool(arguments.get("action"), arguments.get("key"), arguments.get("value"), arguments.get("scope", "session"))
     elif name == "write_file":
-        return write_file_tool(arguments.get("path"), arguments.get("content"))
+        return write_file_tool(arguments.get("path"), arguments.get("content"), confirmed=confirmed)
     elif name == "patch_file":
-        return patch_file_tool(arguments.get("path"), arguments.get("search_text"), arguments.get("replace_text"))
+        return patch_file_tool(
+            arguments.get("path"), arguments.get("search_text"),
+            arguments.get("replace_text"), confirmed=confirmed,
+        )
     elif name == "get_code_summary":
         return get_code_summary_tool(arguments.get("path", "."))
     elif name == "list_files":
         return list_files_tool(arguments.get("directory", "."))
     elif name == "run_shell":
-        return run_shell_tool(arguments.get("command"), arguments.get("is_background", False))
+        return run_shell_tool(
+            arguments.get("command"),
+            arguments.get("is_background", False),
+            confirmed=confirmed,
+        )
     elif name == "ask_user":
         return ask_user_tool(arguments.get("question"))
     elif name == "search_code":

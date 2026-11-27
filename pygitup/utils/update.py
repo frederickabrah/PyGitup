@@ -10,21 +10,30 @@ from .ui import print_info, print_success, print_error, print_warning
 # CAUTION: Case-sensitive URL
 GITHUB_RAW_VERSION_URL = "https://raw.githubusercontent.com/frederickabrah/PyGitUp/main/pygitup/__init__.py"
 
+def _version_tuple(version):
+    """Parse only the leading numeric release segments of a version."""
+    parts = []
+    for segment in str(version).split("."):
+        match = re.match(r"^(\d+)(.*)$", segment)
+        if not match:
+            break
+        parts.append(int(match.group(1)))
+        if match.group(2):
+            # Prerelease/build suffix: stop reporting later segments.
+            break
+    return tuple(parts)
+
+
 def is_newer(latest, current):
-    """Robust semantic version comparison."""
-    try:
-        # Extract digits only to be safe
-        l_parts = [int(re.sub(r'\D', '', x)) for x in latest.split(".")]
-        c_parts = [int(re.sub(r'\D', '', x)) for x in current.split(".")]
-        
-        for i in range(max(len(l_parts), len(c_parts))):
-            l = l_parts[i] if i < len(l_parts) else 0
-            c = c_parts[i] if i < len(c_parts) else 0
-            if l > c: return True
-            if l < c: return False
+    """Compare release versions without collapsing prerelease labels."""
+    l_parts = _version_tuple(latest)
+    c_parts = _version_tuple(current)
+    if not l_parts or not c_parts:
         return False
-    except Exception:
-        return False
+    width = max(len(l_parts), len(c_parts))
+    l_parts += (0,) * (width - len(l_parts))
+    c_parts += (0,) * (width - len(c_parts))
+    return l_parts > c_parts
 
 def check_for_updates():
     """Checks GitHub for a newer version using robust Regex parsing."""
@@ -33,12 +42,17 @@ def check_for_updates():
         if response.status_code == 200:
             content = response.text
             # Regex to find __version__ = "X.Y.Z" regardless of spaces or comments
-            match = re.search(r'__version__\s*=\s*["\']([^"\\]+)["\']', content)
+            match = re.search(r'^\s*__version__\s*=\s*["\']([^"\\]+)["\']', content, re.MULTILINE)
             if match:
                 latest_version = match.group(1)
                 
                 if is_newer(latest_version, __version__):
                     print_warning(f"🚀 A new update is available: v{latest_version} (Current: v{__version__})")
+                    if (
+                        os.environ.get("PYGITUP_NON_INTERACTIVE") == "1"
+                        or not getattr(sys.stdin, "isatty", lambda: False)()
+                    ):
+                        return
                     confirm = input("Would you like to auto-update now? (y/n): ").lower()
                     if confirm == 'y':
                         perform_update()
@@ -60,7 +74,6 @@ def perform_update():
         import pygitup
         package_base = os.path.dirname(os.path.abspath(pygitup.__file__))
         package_root = os.path.dirname(package_base)
-        original_cwd = os.getcwd()
 
         # Check if we are in a git repository
         try:
@@ -89,36 +102,29 @@ def perform_update():
             except Exception as e:
                 print_error(f"Could not verify origin: {e}")
                 return
-            os.chdir(package_root)
-
-            # 1. Fetch + fast-forward only (no merge, no arbitrary pull)
-            result = subprocess.run(["git", "fetch", "--", "origin", "main"], capture_output=True, text=True)
+            # 1. Fetch + fast-forward only (no merge, no arbitrary pull).
+            # Use cwd= instead of chdir so unexpected exceptions never strand
+            # the process in the target repository.
+            result = subprocess.run(
+                ["git", "fetch", "--", "origin", "main"],
+                cwd=package_root, capture_output=True, text=True,
+            )
             if result.returncode != 0:
                 print_error(f"Fetch Failed: {result.stderr.strip()}")
-                os.chdir(original_cwd)
                 return
-            # Show what would change and require no local divergence
-            result = subprocess.run(["git", "merge", "--ff-only", "origin/main"], capture_output=True, text=True)
+            result = subprocess.run(
+                ["git", "merge", "--ff-only", "origin/main"],
+                cwd=package_root, capture_output=True, text=True,
+            )
 
             if result.returncode == 0:
                 print_success("Code successfully synchronized.")
                 print_warning("Skipping automatic 'pip install -e .' for safety.")
                 print_info("To complete update manually, run: pip install -e . --require-hashes (if hashes provided)")
                 print_info("Please review 'git log origin/main --oneline -5' before installing.")
-
-                os.chdir(original_cwd)
             else:
                 print_error(f"Sync Failed (ff-only blocked to avoid overwrite): {result.stderr.strip()}")
-                try:
-                    os.chdir(original_cwd)
-                except Exception:
-                    pass
         else:
             print_error("Installation is not a Git repository. Update via 'pip install --upgrade .'")
-
-        try:
-            os.chdir(original_cwd)
-        except Exception:
-            pass
     except Exception as e:
         print_error(f"Update failed: {e}")

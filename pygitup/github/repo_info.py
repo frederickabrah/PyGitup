@@ -62,13 +62,18 @@ def get_fork_intelligence(owner, repo, token):
 def parse_github_url(url):
     """Extract owner and repo name from a GitHub URL."""
     try:
-        parsed = urlparse(url)
-        # Handle cases like https://github.com/owner/repo or github.com/owner/repo
-        path = parsed.path
-             
-        parts = path.strip("/").split("/")
+        raw = (url or "").strip()
+        if not raw:
+            return None, None
+        if "://" not in raw:
+            raw = "https://" + raw
+        parsed = urlparse(raw)
+        host = (parsed.hostname or "").lower()
+        if host not in ("github.com", "www.github.com"):
+            return None, None
+        parts = [part for part in parsed.path.strip("/").split("/") if part]
         if len(parts) >= 2:
-            return parts[0], parts[1]
+            return parts[0], parts[1].removesuffix(".git")
     except Exception as e:
         print_error(f"Failed to parse URL '{url}': {e}")
     return None, None

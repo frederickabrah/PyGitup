@@ -196,16 +196,14 @@ def handle_rate_limit(response: requests.Response, token: str) -> Tuple[bool, in
 
 def github_request(method, url, token, paginate=False, **kwargs):
     """Centralized GitHub API request handler with enhanced rate-limiting and abuse detection."""
-    # Enforce HTTPS for github/api/auth/token endpoints (CWE-319)
-    try:
-        low = (url or "").lower()
-        if any(s in low for s in ['github', 'api', 'auth', 'token']):
-            if not (url or "").startswith('https://'):
-                raise ValueError(f"Security Error: Non-HTTPS request blocked for {url}")
-    except ValueError:
-        raise
-    except Exception:
-        pass
+    # Enforce HTTPS and GitHub hosts for every authenticated request.
+    from urllib.parse import urlparse
+    parsed = urlparse(url or "")
+    host = (parsed.hostname or "").lower()
+    if parsed.scheme != "https" or not (
+        host == "api.github.com" or host.endswith(".api.github.com") or host == "github.com"
+    ):
+        raise ValueError(f"Security Error: authenticated request blocked for {url}")
     # Force TLS verification (fail closed, ignore verify=False overrides)
     kwargs['verify'] = True
     kwargs.setdefault('timeout', 30)

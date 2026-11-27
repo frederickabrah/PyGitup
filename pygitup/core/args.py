@@ -112,6 +112,7 @@ Examples:
     
     # Batch mode arguments
     parser.add_argument("--files", help="Comma-separated list of files to upload (for batch mode)")
+    parser.add_argument("--pattern", help="Comma-separated file patterns for TODO scanning")
     
     # Template mode arguments
     parser.add_argument("--template", help="Template name for project creation")
@@ -139,9 +140,23 @@ Examples:
     
     # Analytics mode arguments
     parser.add_argument("--period", help="Period for analytics report")
+    parser.add_argument("--sbom-format", choices=["spdx", "cyclonedx", "both"], help="SBOM output format")
 
     # Advanced Options
     parser.add_argument("--string", help="Specific sensitive string to purge from history")
+
+    # Allow sub-actions without relying on positional subparsers, so
+    # `--mode branch --action list` works as well as `branch list`.
+    parser.add_argument("--action", help="Sub-action for branch/stash/tag/gist/webhook/actions/pr modes")
+    parser.add_argument("--branch-name", help="Branch name for branch actions")
+    parser.add_argument("--tag-name", help="Tag name for tag actions")
+    parser.add_argument("--filename", help="Filename for gist creation")
+    parser.add_argument("--content", help="Content for gist creation")
+    parser.add_argument("--hook-id", help="Webhook ID for deletion")
+    parser.add_argument("--workflow-id", help="Workflow ID for actions trigger")
+    parser.add_argument("--pr-number", type=int, help="Pull request number")
+    parser.add_argument("--events", nargs="+", default=["push"], help="Webhook events")
+    parser.add_argument("--ref", default="main", help="Ref for workflow trigger")
 
     # Configuration arguments
     parser.add_argument("--config", help="Path to configuration file")
