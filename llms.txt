@@ -1,0 +1,44 @@
+# PyGitUp — machine-readable index
+
+> CLI/TUI for GitHub automation with encrypted profiles, fail-closed security scanning, offline queue, and AI assistance.
+
+## Core capability docs
+
+- [README](README.md): feature list, install, usage examples.
+- [AGENTS.md](AGENTS.md): build/test commands, safety invariants, layout.
+- [USER_MANUAL](USER_MANUAL.md): interactive mode walkthrough.
+- [Capabilities guide](CAPABILITIES_GUIDE.md): detailed feature reference.
+
+## Trend intelligence
+
+- [TRENDS](TRENDS.md): dated 30-day trend scan with sources.
+- [FEATURE-BACKLOG](FEATURE-BACKLOG.md): ranked, scored feature backlog.
+- [Repo facts](.trends/repo-facts.json): deterministic scanner output.
+- [Baseline snapshot](.trends/2026-11-27/TRENDS.md): immutable scan baseline.
+
+## Key implementation surfaces
+
+- `pygitup/core/args.py` — CLI modes and arguments.
+- `pygitup/main.py` — mode dispatch, credential gating, exit behavior.
+- `pygitup/github/api.py` — GitHub API client.
+- `pygitup/core/config.py` — encrypted profile storage.
+- `pygitup/utils/git_auth.py` — credential-safe Git transport.
+- `pygitup/utils/security_enhanced.py` — scanner and audit log.
+- `pygitup/utils/agent_tools.py` — internal agent tool schemas.
+- `pygitup/utils/ai_validator.py` — AI key handling and redaction boundary.
+
+## Current agent-readiness
+
+- External MCP server: no.
+- CLI `--json`: no.
+- `AGENTS.md`: yes (this repo).
+- `llms.txt`: yes (this file).
+- Packaged agent skill: no.
+- CI: no.
+
+## Verification
+
+```bash
+python -m pytest -q
+ruff check --select F821,F811 pygitup tests
+```

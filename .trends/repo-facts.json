@@ -1,7 +1,7 @@
 {
   "repo_path": "/data/data/com.termux/files/home/PyGitUp",
   "name": "PyGitUp",
-  "purpose_one_liner": "```",
+  "purpose_one_liner": "CLI/TUI GitHub automation center with encrypted credentials, security scanning, offline queue, and AI assistance.",
   "readme_path": "/data/data/com.termux/files/home/PyGitUp/README.md",
   "topics": [],
   "license": "LICENSE",
@@ -22,7 +22,8 @@
     "has_agents_md": false,
     "has_llms_txt": false,
     "has_packaged_skills": false,
-    "score_0_5_estimate": null
+    "score_0_5_estimate": 1,
+    "score_note": "Internal Gemini tool-calling exists; no external MCP, --json, AGENTS.md, llms.txt, packaged skill, or CI at scan time."
   },
   "feature_requests_hint": false,
   "issue_templates": [],
