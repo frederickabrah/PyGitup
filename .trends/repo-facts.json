@@ -1,0 +1,47 @@
+{
+  "repo_path": "/data/data/com.termux/files/home/PyGitUp",
+  "name": "PyGitUp",
+  "purpose_one_liner": "```",
+  "readme_path": "/data/data/com.termux/files/home/PyGitUp/README.md",
+  "topics": [],
+  "license": "LICENSE",
+  "manifest_kind": "setup.py",
+  "top_level_dirs": [
+    "pygitup",
+    "pygitup.egg-info",
+    "tests"
+  ],
+  "ci": {
+    "present": false,
+    "paths": [],
+    "workflows": []
+  },
+  "agent_readiness": {
+    "agent_files_present": [],
+    "has_mcp_server_signal": false,
+    "has_agents_md": false,
+    "has_llms_txt": false,
+    "has_packaged_skills": false,
+    "score_0_5_estimate": null
+  },
+  "feature_requests_hint": false,
+  "issue_templates": [],
+  "recent_commits": [
+    "d2eb75e 2026-11-27 fix: close remaining runtime and data-handling defects",
+    "4e6cb5e 2026-11-27 security: close credential leaks, harden agent/tools, fix broken paths",
+    "6879676 2026-04-19 Initial commit via PyGitUp",
+    "836bfec 2026-04-19 Initial commit via PyGitUp",
+    "b74d7e6 2026-04-19 chore: bump version to 2.4.7",
+    "9d974a2 2026-04-19 feat: Add pre-commit security hooks, automatic secret remediation, and multi-LLM provider support",
+    "2af40cb 2026-03-30 \ud83d\udd27 Add Option 3 - GitHub Security API (no cloning!)",
+    "9d4a1e1 2026-03-30 \ud83d\udd27 Fix Option 23 - Honest about what it scans",
+    "ddf8b08 2026-03-30 \ud83d\uddd1\ufe0f Remove automatic SBOM from Option 1",
+    "ccf65cc 2026-03-30 \ud83d\udd27 Fix Option 1 - Detect existing repos",
+    "37abb24 2026-03-26 \ud83d\udd27 Add manual/help to CLI args",
+    "72d9f3f 2026-03-26 \ud83d\udd27 Fix manual path detection",
+    "5c5660c 2026-03-26 \ud83e\uddf9 Cleanup",
+    "0e87ebd 2026-03-26 \ud83d\udd27 Fix TUI merge conflicts",
+    "1e4a9c3 2026-02-03 \ud83d\udcd8 Add comprehensive user manual"
+  ],
+  "notes": "Signals only; agent must read README/code and infer category, users, features, competitors."
+}
