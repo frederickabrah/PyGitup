@@ -1,0 +1,52 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.9", "3.10", "3.11", "3.12", "3.13"]
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python ${{ matrix.python-version }}
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+          cache: pip
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt
+          python -m pip install -e .
+          python -m pip install ruff
+
+      - name: Compile
+        run: python -m compileall -q pygitup tests
+
+      - name: Static checks
+        run: ruff check --select F821,F811 pygitup tests
+
+      - name: Unit tests
+        run: python -m pytest -q
+
+      - name: Agent evals
+        env:
+          PYGITUP_NON_INTERACTIVE: "1"
+        run: python -m pygitup.main --mode agent-eval > agent-eval.json
+
+      - name: Upload eval artifact
+        if: matrix.python-version == '3.11'
+        uses: actions/upload-artifact@v4
+        with:
+          name: agent-eval
+          path: agent-eval.json

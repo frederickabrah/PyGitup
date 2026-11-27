@@ -42,9 +42,9 @@ def test_json_emit_is_redacted_and_color_free(capsys):
 
 
 def test_tool_specs_have_annotations_and_prefixes():
-    assert len(TOOL_SPECS) == 8
+    assert len(TOOL_SPECS) == 16
     assert all(spec["name"].startswith("pygitup_") for spec in TOOL_SPECS)
-    assert sum(1 for spec in TOOL_SPECS if spec["annotations"]["readOnlyHint"]) == 7
+    assert sum(1 for spec in TOOL_SPECS if spec["annotations"]["readOnlyHint"]) == 15
     assert sum(1 for spec in TOOL_SPECS if spec["write"]) == 1
 
 

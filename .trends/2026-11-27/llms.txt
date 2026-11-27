@@ -38,8 +38,9 @@
 - Agent eval harness: yes (`pygitup --mode agent-eval`, 10 checks).
 - `AGENTS.md`: yes (this repo).
 - `llms.txt`: yes (this file).
-- Packaged agent skill: no.
-- CI: no.
+- Packaged agent skill: yes (`pygitup.skill`, source at `.agents/skills/pygitup/`).
+- CI: yes (`.github/workflows/ci.yml`).
+- MCP tools: 16 (15 read-only, 1 write disabled by default).
 
 ## Verification
 

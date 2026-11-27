@@ -163,5 +163,6 @@ Examples:
     parser.add_argument("--batch", action="store_true", help="Run in batch mode (used internally)")
     parser.add_argument("--dry-run", action="store_true", help="Simulate the execution of the command without making any changes.")
     parser.add_argument("--json", action="store_true", help="Emit color-free structured JSON for supported read-only modes.")
+    parser.add_argument("--limit", type=int, default=20, help="Result limit for JSON list modes.")
 
     return parser

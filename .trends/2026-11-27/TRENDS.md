@@ -6,7 +6,7 @@ _Last scan: 2026-11-27 · window: last 30 days (2026-10-28 → 2026-11-27) · sc
 - **What it is / does:** CLI + TUI command center with 40+ features across Git operations, GitHub API automation, security/compliance scanning (SAST, secrets, pip-audit, SBOM), AI-assisted commits/issues/releases/workflows, and an internal autonomous agent.
 - **Category:** GitHub automation / developer security tooling / agent-assisted CLI.
 - **Users:** solo developers, DevOps engineers, security teams, open-source maintainers (inferred from README use-case sections).
-- **Current agent-readiness (0–5):** **4/5** after implementation (was 1/5 at scan time). Now present: `AGENTS.md`, `llms.txt`, `--json` for read-only modes, stable exit codes, an optional MCP server, and a 10-check eval harness. Still missing: packaged agent skill and CI.
+- **Current agent-readiness (0–5):** **5/5** after implementation (was 1/5 at scan time). Present: `AGENTS.md`, `llms.txt`, `--json` for 10 read-only modes, stable exit codes, a 16-tool optional MCP server, a 10-check eval harness, a packaged agent skill (`pygitup.skill`), and CI.
 - **Biggest AI-overlap risk:** Copilot CLI/App, GitHub Agentic Workflows (`gh-aw`), GitHub MCP server, and `gh --json` now perform most issue/PR/release/CI automation natively. PyGitUp's convenience wrappers are commoditized; its defensible surface is local encrypted credentials, offline queue, deep security scanning, and agent-callable safety.
 
 ## Competitive set

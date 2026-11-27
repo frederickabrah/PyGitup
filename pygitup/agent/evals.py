@@ -130,8 +130,8 @@ def check_tool_specs():
     names = [spec["name"] for spec in TOOL_SPECS]
     read_only = sum(1 for spec in TOOL_SPECS if spec["annotations"]["readOnlyHint"])
     expected = [name.startswith("pygitup_") for name in names]
-    passed = len(names) == 8 and all(expected) and read_only == 7
-    return _record(10, "Are there 8 prefixed tools with 7 read-only and 1 write tool?", True, passed)
+    passed = len(names) == 16 and all(expected) and read_only == 15
+    return _record(10, "Are there 16 prefixed tools with 15 read-only and 1 write tool?", True, passed)
 
 
 CHECKS: List[Callable[[], Dict[str, Any]]] = [

@@ -56,6 +56,54 @@ TOOL_SPECS = [
         "write": False,
     },
     {
+        "name": "pygitup_repo_health",
+        "description": "Calculate a repository health score from stars, forks, and issues. Read-only.",
+        "annotations": {"readOnlyHint": True, "destructiveHint": False, "idempotentHint": True, "openWorldHint": True},
+        "write": False,
+    },
+    {
+        "name": "pygitup_fork_intel",
+        "description": "Summarize repository forks and their owners. Read-only.",
+        "annotations": {"readOnlyHint": True, "destructiveHint": False, "idempotentHint": True, "openWorldHint": True},
+        "write": False,
+    },
+    {
+        "name": "pygitup_commit_history",
+        "description": "List recent commits with sha and message. Read-only.",
+        "annotations": {"readOnlyHint": True, "destructiveHint": False, "idempotentHint": True, "openWorldHint": True},
+        "write": False,
+    },
+    {
+        "name": "pygitup_repo_languages",
+        "description": "Report language byte counts and percentages for a repository. Read-only.",
+        "annotations": {"readOnlyHint": True, "destructiveHint": False, "idempotentHint": True, "openWorldHint": True},
+        "write": False,
+    },
+    {
+        "name": "pygitup_security_alerts",
+        "description": "Count open Dependabot and secret-scanning alerts. Read-only.",
+        "annotations": {"readOnlyHint": True, "destructiveHint": False, "idempotentHint": True, "openWorldHint": True},
+        "write": False,
+    },
+    {
+        "name": "pygitup_workflow_list",
+        "description": "List GitHub Actions workflows with a limit. Read-only.",
+        "annotations": {"readOnlyHint": True, "destructiveHint": False, "idempotentHint": True, "openWorldHint": True},
+        "write": False,
+    },
+    {
+        "name": "pygitup_gist_list",
+        "description": "List gists for the configured user. Read-only.",
+        "annotations": {"readOnlyHint": True, "destructiveHint": False, "idempotentHint": True, "openWorldHint": True},
+        "write": False,
+    },
+    {
+        "name": "pygitup_bulk_repos",
+        "description": "List repositories for the configured user with pagination. Read-only.",
+        "annotations": {"readOnlyHint": True, "destructiveHint": False, "idempotentHint": True, "openWorldHint": True},
+        "write": False,
+    },
+    {
         "name": "pygitup_pr_create",
         "description": "Create a pull request. Dry-run by default; requires typed confirmation for real writes.",
         "annotations": {"readOnlyHint": False, "destructiveHint": True, "idempotentHint": False, "openWorldHint": True},
@@ -86,6 +134,22 @@ def call_tool(name: str, **kwargs) -> Dict[str, Any]:
         return json_api.token_status()
     if name == "pygitup_offline_status":
         return json_api.offline_status()
+    if name == "pygitup_repo_health":
+        return json_api.repository_health(kwargs["owner"], kwargs["repo"])
+    if name == "pygitup_fork_intel":
+        return json_api.fork_intel(kwargs["owner"], kwargs["repo"])
+    if name == "pygitup_commit_history":
+        return json_api.commit_history(kwargs["owner"], kwargs["repo"], kwargs.get("limit", 20))
+    if name == "pygitup_repo_languages":
+        return json_api.repo_languages(kwargs["owner"], kwargs["repo"])
+    if name == "pygitup_security_alerts":
+        return json_api.security_alerts(kwargs["owner"], kwargs["repo"])
+    if name == "pygitup_workflow_list":
+        return json_api.workflow_list(kwargs["owner"], kwargs["repo"], kwargs.get("limit", 20))
+    if name == "pygitup_gist_list":
+        return json_api.gist_list(kwargs.get("limit", 20))
+    if name == "pygitup_bulk_repos":
+        return json_api.bulk_repos(kwargs.get("limit", 20))
     if name == "pygitup_pr_create":
         return json_api.create_pull_request(
             kwargs["owner"], kwargs["repo"], kwargs["title"], kwargs["head"],
@@ -146,6 +210,38 @@ def build_server(allow_write=None):
         """Summarize queued offline commits. Read-only."""
         return json.dumps(call_tool("pygitup_offline_status"), indent=2)
 
+    def repo_health(owner: str, repo: str) -> str:
+        """Calculate repository health score. Read-only."""
+        return json.dumps(call_tool("pygitup_repo_health", owner=owner, repo=repo), indent=2)
+
+    def fork_intel(owner: str, repo: str) -> str:
+        """Summarize forks and their owners. Read-only."""
+        return json.dumps(call_tool("pygitup_fork_intel", owner=owner, repo=repo), indent=2)
+
+    def commit_history(owner: str, repo: str, limit: int = 20) -> str:
+        """List recent commits. Read-only."""
+        return json.dumps(call_tool("pygitup_commit_history", owner=owner, repo=repo, limit=limit), indent=2)
+
+    def repo_languages(owner: str, repo: str) -> str:
+        """Report language distribution. Read-only."""
+        return json.dumps(call_tool("pygitup_repo_languages", owner=owner, repo=repo), indent=2)
+
+    def security_alerts(owner: str, repo: str) -> str:
+        """Count Dependabot and secret-scanning alerts. Read-only."""
+        return json.dumps(call_tool("pygitup_security_alerts", owner=owner, repo=repo), indent=2)
+
+    def workflow_list(owner: str, repo: str, limit: int = 20) -> str:
+        """List Actions workflows. Read-only."""
+        return json.dumps(call_tool("pygitup_workflow_list", owner=owner, repo=repo, limit=limit), indent=2)
+
+    def gist_list(limit: int = 20) -> str:
+        """List gists. Read-only."""
+        return json.dumps(call_tool("pygitup_gist_list", limit=limit), indent=2)
+
+    def bulk_repos(limit: int = 20) -> str:
+        """List configured user's repositories. Read-only."""
+        return json.dumps(call_tool("pygitup_bulk_repos", limit=limit), indent=2)
+
     by_name = {
         "pygitup_repo_info": repo_info,
         "pygitup_issue_list": issue_list,
@@ -154,6 +250,14 @@ def build_server(allow_write=None):
         "pygitup_security_scan": security_scan,
         "pygitup_token_status": token_status,
         "pygitup_offline_status": offline_status,
+        "pygitup_repo_health": repo_health,
+        "pygitup_fork_intel": fork_intel,
+        "pygitup_commit_history": commit_history,
+        "pygitup_repo_languages": repo_languages,
+        "pygitup_security_alerts": security_alerts,
+        "pygitup_workflow_list": workflow_list,
+        "pygitup_gist_list": gist_list,
+        "pygitup_bulk_repos": bulk_repos,
     }
 
     for spec in TOOL_SPECS:

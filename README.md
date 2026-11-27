@@ -236,8 +236,10 @@ pygitup --mode mcp-server
 ```
 
 - **Exit codes:** `0` ok · `1` user error · `2` auth · `3` policy refusal · `4` network · `5` internal.
+- MCP server exposes **16 tools**: 15 read-only and one write (`pr_create`).
 - Write tools are disabled unless `PYGITUP_MCP_ALLOW_WRITE=1`; real PR creation also requires `confirmation="CREATE PR owner/repo"` and is dry-run by default.
 - All tool results pass through the same redaction boundary as the AI features.
+- Packaged skill: `pygitup.skill` (source: `.agents/skills/pygitup/`). CI runs tests, static checks, compile, and evals on Python 3.9–3.13.
 
 ---
 

@@ -22,8 +22,8 @@
     "has_agents_md": false,
     "has_llms_txt": false,
     "has_packaged_skills": false,
-    "score_0_5_estimate": 4,
-    "score_note": "AGENTS.md, llms.txt, --json, stable exit codes, optional MCP server, and eval harness now exist; packaged skill and CI remain."
+    "score_0_5_estimate": 5,
+    "score_note": "AGENTS.md, llms.txt, --json, stable exit codes, 16-tool MCP server, eval harness, packaged skill, and CI all exist."
   },
   "feature_requests_hint": false,
   "issue_templates": [],
