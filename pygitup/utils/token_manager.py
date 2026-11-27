@@ -7,6 +7,7 @@ Advanced token rotation, expiration tracking, and secure credential management.
 import os
 import json
 import time
+import getpass
 import hashlib
 import hmac
 from datetime import datetime, timedelta, timezone
@@ -23,8 +24,31 @@ try:
 except ImportError:
     HAS_CRYPTO = False
 
+import yaml
+
 from ..utils.ui import print_success, print_error, print_info, print_warning, print_header, console, Panel
 from ..github.api import github_request
+
+
+def _write_private_yaml(path, data):
+    """Atomically write a YAML profile with owner-only permissions."""
+    import tempfile
+
+    directory = os.path.dirname(path) or "."
+    fd, temp_path = tempfile.mkstemp(dir=directory, prefix=".profile-", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w") as handle:
+            yaml.safe_dump(data, handle, default_flow_style=False)
+        if os.name != "nt":
+            os.chmod(temp_path, 0o600)
+        os.replace(temp_path, path)
+        temp_path = None
+    finally:
+        if temp_path and os.path.exists(temp_path):
+            try:
+                os.unlink(temp_path)
+            except OSError:
+                pass
 
 
 # =============================================================================
@@ -234,41 +258,65 @@ class TokenExpirationTracker:
         scopes = []
         repository_access = "all"
         organization = None
-        
-        if token_info:
-            # TECHNICAL FIX: prioritize local registration date for accuracy
-            if tracking_info.get('registered_at'):
+
+        # Local registration is authoritative for created/expiry because the
+        # GitHub /user endpoint does not expose fine-grained token expiry.
+        if tracking_info.get('registered_at'):
+            try:
                 created_at = datetime.fromisoformat(tracking_info['registered_at'])
-            else:
-                # Fallback to API if not tracked locally (often account creation date)
+            except ValueError:
+                created_at = None
+        if tracking_info.get('expires_at'):
+            try:
+                expires_at = datetime.fromisoformat(tracking_info['expires_at'])
+                if expires_at.tzinfo is None:
+                    expires_at = expires_at.replace(tzinfo=timezone.utc)
+            except ValueError:
+                expires_at = None
+
+        if token_info:
+            if created_at is None:
                 created_at_str = token_info.get('created_at')
                 if created_at_str:
                     created_at = datetime.fromisoformat(created_at_str.replace('Z', '+00:00'))
 
-            expires_at_str = token_info.get('expires_at')
-            if expires_at_str:
-                expires_at = datetime.fromisoformat(expires_at_str.replace('Z', '+00:00'))
-                now = datetime.now(timezone.utc)
-
-                if expires_at < now:
-                    status = TokenStatus.EXPIRED
-                elif expires_at < now + timedelta(days=self.EXPIRY_CRITICAL_DAYS):
-                    status = TokenStatus.EXPIRING_SOON
-                else:
-                    status = TokenStatus.VALID
-            else:
-                status = TokenStatus.VALID  # Classic PATs don't expire
+            # Prefer an API-provided expiry when one exists.
+            api_expiry = token_info.get('expires_at')
+            if api_expiry:
+                try:
+                    expires_at = datetime.fromisoformat(api_expiry.replace('Z', '+00:00'))
+                    if expires_at.tzinfo is None:
+                        expires_at = expires_at.replace(tzinfo=timezone.utc)
+                except ValueError:
+                    pass
 
             last_used_str = token_info.get('last_used_at')
             if last_used_str:
                 last_used_at = datetime.fromisoformat(last_used_str.replace('Z', '+00:00'))
-            
+
             scopes = token_info.get('scopes', [])
             repository_access = token_info.get('repository_selection', 'all')
             organization = token_info.get('organization', {}).get('login') if token_info.get('organization') else None
-        
-        # Check if token is revoked (API returns 401)
-        if not self._validate_token(github_token):
+
+        if expires_at:
+            now = datetime.now(timezone.utc)
+            if expires_at < now:
+                status = TokenStatus.EXPIRED
+            elif expires_at < now + timedelta(days=self.EXPIRY_CRITICAL_DAYS):
+                status = TokenStatus.EXPIRING_SOON
+            else:
+                status = TokenStatus.VALID
+        elif token_info:
+            status = TokenStatus.VALID  # Classic PATs do not expire
+
+        # Only a definite 401 means revoked. A network failure must not be
+        # reported as revocation.
+        validation_response = self._validate_token_response(github_token)
+        if (
+            validation_response is not None
+            and validation_response.status_code == 401
+            and status != TokenStatus.EXPIRED
+        ):
             status = TokenStatus.REVOKED
         
         return TokenMetadata(
@@ -311,16 +359,19 @@ class TokenExpirationTracker:
         
         return None
     
+    def _validate_token_response(self, token: str):
+        """Return the validation response, or None on network failure."""
+        if not token:
+            return None
+        try:
+            return github_request('GET', 'https://api.github.com/user', token)
+        except Exception:
+            return None
+
     def _validate_token(self, token: str) -> bool:
         """Validate if a token is still active."""
-        if not token:
-            return False
-        
-        try:
-            response = github_request('GET', 'https://api.github.com/user', token)
-            return response.status_code == 200
-        except Exception:
-            return False
+        response = self._validate_token_response(token)
+        return response is not None and response.status_code == 200
     
     def get_expiring_tokens(self, days_threshold: int = 30) -> List[Dict]:
         """Get list of tokens expiring within the threshold."""
@@ -484,9 +535,9 @@ class TokenRotationManager:
         for instruction in instructions:
             print(f"  {instruction}")
         
-        # Step 3: Get new token
+        # Step 3: Get new token without echoing it to the terminal.
         print("\n" + "="*60)
-        new_token = input("\n👉 Paste your new token: ").strip()
+        new_token = getpass.getpass("\n👉 Paste your new token (hidden): ").strip()
         
         if not new_token:
             print_error("No new token provided.")
@@ -517,55 +568,50 @@ class TokenRotationManager:
             return False, "Security checklist not confirmed"
         
         try:
-            from ..core.config import configuration_wizard, load_config, get_active_profile_path
-            
-            # Re-run wizard with new token
+            from ..core.config import (
+                get_active_profile_path, derive_key, _verify_profile_password,
+            )
+            from cryptography.fernet import Fernet
+
             profile_path = get_active_profile_path()
             profile_name = os.path.basename(profile_path).replace('.yaml', '')
-            
+
             print_info(f"Updating profile: {profile_name}")
-            
-            # Load current config
-            config = load_config()
-            
-            # Update with new token (encryption happens in wizard)
-            from ..core.config import encrypt_data, derive_key, get_master_key
-            import yaml
-            import getpass
-            
-            # Get password to derive key
-            password = getpass.getpass("🔐 Enter Master Password to update config: ")
-            
-            # Load existing salt
+
             with open(profile_path, 'r') as f:
-                existing_config = yaml.safe_load(f)
-            
+                existing_config = yaml.safe_load(f) or {}
+
             salt_hex = existing_config.get('security', {}).get('salt', '')
             if not salt_hex:
                 return False, "Could not find salt in existing config"
-            
+
             salt = bytes.fromhex(salt_hex)
+            password = getpass.getpass("🔐 Enter Master Password to update config: ")
             key = derive_key(password, salt)
-            
             if not key:
                 return False, "Invalid password"
-            
-            # Update config
-            existing_config['github']['token'] = encrypt_data(new_token, salt)
-            
-            with open(profile_path, 'w') as f:
-                yaml.dump(existing_config, f, default_flow_style=False)
-            
-            # Set restrictive permissions
-            if os.name != 'nt':
-                os.chmod(profile_path, 0o600)
-            
+
+            # Verify the password against existing ciphertext BEFORE writing.
+            # Otherwise a wrong password would replace the token with
+            # ciphertext encrypted under a key the profile's salt cannot derive.
+            if not _verify_profile_password(existing_config, key):
+                return False, "Master password does not match the existing profile. No changes written."
+
+            existing_config.setdefault('github', {})['token'] = (
+                Fernet(key).encrypt(new_token.encode()).decode()
+            )
+            _write_private_yaml(profile_path, existing_config)
+
+            # Refresh the in-process session key so subsequent reads work.
+            from pygitup.core import config as config_module
+            config_module._SESSION_KEY = key
+
             # Record rotation
             self.tracker.record_rotation(old_token, new_token, username, reason, True)
-            
+
             print_success("\n✅ Token rotation completed successfully!")
             print_info("📝 Don't forget to revoke your old token in GitHub settings.")
-            
+
             return True, "Token rotated successfully"
             
         except Exception as e:
@@ -722,7 +768,7 @@ def check_token_health(token: str, username: str) -> Dict:
 
 def display_token_health_report(token: str, username: str):
     """Display a formatted token health report."""
-    from ..utils.ui import console, Panel, Table, box
+    from ..utils.ui import Table, box
     
     health = check_token_health(token, username)
     
@@ -801,64 +847,59 @@ def force_update_token(new_token: str, username: str) -> Tuple[bool, str]:
         Tuple of (success, message)
     """
     print_header("Force Token Update")
-    print_info("Updating token without verifying old token...")
-    
+    print_info("Updating token without verifying the old one...")
+
+    new_token = (new_token or "").strip()
+    if not new_token:
+        return False, "No new token provided."
+
     try:
-        import sys
-        import os
-        sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
-        
-        from pygitup.core.config import get_active_profile_path, encrypt_data, derive_key
-        from pygitup.github.api import github_request
-        import yaml
-        import getpass
-        
+        from pygitup.core.config import (
+            get_active_profile_path, derive_key, _verify_profile_password,
+        )
+        from cryptography.fernet import Fernet
+
         profile_path = get_active_profile_path()
         profile_name = os.path.basename(profile_path).replace('.yaml', '')
-        
         print_info(f"Updating profile: {profile_name}")
-        
-        # Load existing config to get salt
+
         with open(profile_path, 'r') as f:
-            existing_config = yaml.safe_load(f)
-        
+            existing_config = yaml.safe_load(f) or {}
+
         salt_hex = existing_config.get('security', {}).get('salt', '')
         if not salt_hex:
             return False, "Could not find salt in config"
-        
+
         salt = bytes.fromhex(salt_hex)
-        
-        # Prompt for master password
         password = getpass.getpass("Enter Master Password: ")
         key = derive_key(password, salt)
-        
         if not key:
             return False, "Invalid master password"
-        
-        # Update token
-        existing_config['github']['token'] = encrypt_data(new_token, salt)
-        
-        # Validate new token
+
+        # Verify the master password against existing ciphertext before writing.
+        if not _verify_profile_password(existing_config, key):
+            return False, "Master password does not match the existing profile. No changes written."
+
+        # Validate new token BEFORE writing (fail closed, avoid corrupting config)
         test_resp = github_request('GET', 'https://api.github.com/user', new_token)
         if test_resp.status_code != 200:
             return False, f"New token is invalid (HTTP {test_resp.status_code})"
-        
-        # Save updated config
-        with open(profile_path, 'w') as f:
-            yaml.dump(existing_config, f, default_flow_style=False)
-        
-        if os.name != 'nt':
-            os.chmod(profile_path, 0o600)
-        
-        # Clear session cache
-        from pygitup.core.config import _SESSION_KEY
-        _SESSION_KEY = None
-        
+
+        existing_config.setdefault('github', {})['token'] = (
+            Fernet(key).encrypt(new_token.encode()).decode()
+        )
+        _write_private_yaml(profile_path, existing_config)
+
+        # Refresh the in-process session key; assigning to an imported name
+        # would only rebind a local variable.
+        from pygitup.core import config as config_module
+        config_module._SESSION_KEY = key
+
         print_success("Token updated successfully!")
         print_info("Please restart PyGitUp for changes to take effect.")
-        
+
         return True, "Token updated successfully"
-        
+
     except Exception as e:
         return False, f"Failed to update token: {e}"
 

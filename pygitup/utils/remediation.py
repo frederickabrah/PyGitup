@@ -14,8 +14,43 @@ import os
 import subprocess
 import shutil
 import re
+import shlex
+import stat
+import tempfile
 from datetime import datetime
 from .ui import print_success, print_error, print_info, print_warning, print_header, Table, box, console
+
+
+def _mask_secret(value):
+    """Mask secret for display/logging. Never log full secret."""
+    if not value:
+        return "***"
+    s = str(value)
+    if len(s) <= 8:
+        return "***REDACTED***"
+    return f"{s[:4]}...{s[-2:]} ({len(s)} chars)"
+
+
+def _validate_history_path(file_path):
+    """Allowlist validation for history purge paths. Blocks shell metachars."""
+    if not file_path or len(file_path) > 512:
+        raise ValueError("Invalid file path.")
+    if file_path.startswith("-") or file_path.startswith("/"):
+        raise ValueError("Security Violation: Absolute paths or option-like paths blocked.")
+    if ".." in file_path.replace("\\", "/").split("/"):
+        raise ValueError("Security Violation: Path traversal detected.")
+    if not re.match(r'^[a-zA-Z0-9._\-/]+$', file_path):
+        raise ValueError("Security Violation: Unsafe characters in file path.")
+    return True
+
+
+def _validate_secret_string(secret):
+    """Basic sanity for secret strings used in redaction."""
+    if not secret or not (8 <= len(secret) <= 512):
+        raise ValueError("Secret string length invalid (8-512).")
+    if "\n" in secret or "\r" in secret or "\x00" in secret:
+        raise ValueError("Security Violation: Newline/null in secret blocked.")
+    return True
 
 
 def remediate_secrets_workflow(config=None):
@@ -45,7 +80,7 @@ def remediate_secrets_workflow(config=None):
         print_header(f"Remediation Task {i}/{len(remediable)}")
         console.print(f"[bold red]Detected:[/bold red] {finding.title}")
         console.print(f"[bold cyan]Location:[/bold cyan] {finding.file}:{finding.line}")
-        console.print(f"[bold yellow]Value:[/bold yellow] {finding.code}")
+        console.print(f"[bold yellow]Value:[/bold yellow] {_mask_secret(finding.code)}")
         
         print("\nChoose remediation method:")
         print("1: Purge STRING from entire history (Recommended for multi-file/multi-commit)")
@@ -58,10 +93,16 @@ def remediate_secrets_workflow(config=None):
         
         if choice == '1':
             # Extract the secret string if possible, or ask user to confirm
-            secret_to_purge = input(f"Confirm exact string to redact (Default: {finding.code}): ") or finding.code
+            # Never echo full secret as default input hint
+            secret_to_purge = input(f"Confirm exact string to redact (masked default: {_mask_secret(finding.code)} - press Enter to use detected value, or paste exact value): ") or finding.code
             if len(secret_to_purge) < 8:
                 print_error("String too short to safely purge automatically. Please enter it manually.")
                 secret_to_purge = input("Enter exact secret string: ")
+            try:
+                _validate_secret_string(secret_to_purge)
+            except ValueError as e:
+                print_error(str(e))
+                continue
             
             if secret_to_purge:
                 purge_string_from_history(secret_to_purge)
@@ -148,8 +189,8 @@ def check_filter_repo_available():
         choice = input("   Would you like PyGitUp to install it for you? (y/n) [n]: ").lower()
         if choice == 'y':
             try:
-                print_info("Installing git-filter-repo via pip...")
-                subprocess.run(["pip", "install", "git-filter-repo"], check=True)
+                print_info("Installing git-filter-repo via pip (pinned)...")
+                subprocess.run(["pip", "install", "--no-input", "git-filter-repo>=2.0,<3"], check=True)
                 print_success("Installation complete!")
                 return True
             except Exception as e:
@@ -227,7 +268,12 @@ def undo_last_commit():
 
 def purge_file_from_history(file_path):
     """Removes a file from every commit in the repository history."""
-    print_header(f"Deep Purge: {file_path}")
+    try:
+        _validate_history_path(file_path)
+    except ValueError as e:
+        print_error(str(e))
+        return False
+    print_header("Deep Purge: [redacted path validated]")
     
     # Check for dry-run mode
     import sys
@@ -307,8 +353,8 @@ def purge_file_from_history(file_path):
         if use_bfg:
             print_info("\n🚀 Executing BFG Repo-Cleaner...")
             try:
-                subprocess.run(["bfg", "--delete-files", file_path], check=True, capture_output=True)
-                print_success(f"Successfully purged '{file_path}' using BFG.")
+                subprocess.run(["bfg", "--delete-files", file_path, "--", "--no-blob-protection"], check=True, capture_output=True)
+                print_success(f"Successfully purged file using BFG.")
                 return True # Success
             except Exception as e:
                 print_warning(f"BFG engine encountered a problem: {e}")
@@ -319,27 +365,19 @@ def purge_file_from_history(file_path):
             print_info("\n🚀 Executing git-filter-repo...")
             try:
                 subprocess.run(["git-filter-repo", "--invert-path", "--path", file_path, "--force"], check=True, capture_output=True)
-                print_success(f"Successfully purged '{file_path}' using git-filter-repo.")
+                print_success(f"Successfully purged file using git-filter-repo.")
                 return True # Success
             except Exception as e:
                 print_warning(f"git-filter-repo engine encountered a problem: {e}")
                 print_info("Falling back to reliable internal sequence...")
                 use_filter_repo = False
         
-        # Fallback to filter-branch
+        # Secure fallback removed: git filter-branch with shell-evaluated
+        # --index-filter is RCE-prone (CWE-78). Require safe engine.
         if not use_bfg and not use_filter_repo:
-            print_info("\nUsing git filter-branch (slower but reliable)...")
-            cmd = [
-                "git", "filter-branch", "--force", "--index-filter",
-                f"git rm --cached --ignore-unmatch {file_path}",
-                "--prune-empty", "--tag-name-filter", "cat", "--", "--all"
-            ]
-
-            env = os.environ.copy()
-            env["FILTER_BRANCH_SQUELCH_WARNING"] = "1"
-
-            subprocess.run(cmd, check=True, env=env)
-            print_success(f"Successfully purged '{file_path}' from all history.")
+            print_error("No safe purge engine available. Install 'git-filter-repo' (pip install git-filter-repo) and retry.")
+            print_info("Refusing insecure git filter-branch fallback for safety.")
+            return False
         
         print_info("\n✅ Purge complete!")
         print_info("\nNext steps:")
@@ -373,12 +411,14 @@ def escape_sed_string(s):
 def purge_string_from_history(secret_string):
     """Uses a specialized pattern to replace a string across all history."""
     print_header("Deep Purge: Sensitive String")
-    
-    if len(secret_string) < 8:
-        print_error("Secret string too short for safe purging (min 8 chars).")
+
+    try:
+        _validate_secret_string(secret_string)
+    except ValueError as e:
+        print_error(str(e))
         print_info("Short strings may cause false positives.")
         return False
-    
+
     if len(secret_string) > 100:
         print_warning("Very long string detected - this may take a while.")
     
@@ -407,65 +447,47 @@ def purge_string_from_history(secret_string):
             print_info("Operation cancelled.")
             return False
         
-        # Escape the secret string for sed
-        escaped_secret = escape_sed_string(secret_string)
-        
         # Check for better tools
         use_filter_repo = check_filter_repo_available()
-        
+
         if use_filter_repo:
             print_info("\n✅ git-filter-repo detected - using for better results...")
+            replace_file = None
             try:
-                # Create a blob callback for filter-repo
-                import tempfile
-                with tempfile.NamedTemporaryFile(mode='w', delete=False, suffix='.py') as f:
-                    f.write(f"""#!/usr/bin/env python3
-import sys
-import re
-
-secret = r'{escaped_secret}'
-replacement = b'***REDACTED***'
-
-for line in sys.stdin:
-    line = line.encode() if isinstance(line, str) else line
-    sys.stdout.buffer.write(line.replace(secret.encode(), replacement))
-""")
-                    script_path = f.name
-                
-                subprocess.run(["git-filter-repo", "--blob-callback", f"""
-import re
-secret = r'{escaped_secret}'.encode()
-replacement = b'***REDACTED***'
-if secret in blob.data:
-    blob.data = blob.data.replace(secret, replacement)
-""", "--force"], check=True)
-                
-                os.unlink(script_path)
+                # Secure: use --replace-text file, no code interpolation (CWE-78 fix).
+                # Format per git-filter-repo docs: <literal>==><replacement>
+                fd, replace_file = tempfile.mkstemp(suffix='.txt')
+                try:
+                    with os.fdopen(fd, 'w', encoding='utf-8') as f:
+                        # Escape == > newlines per replace-text spec: literal match
+                        # Use regex mode off by prefixing with literal:
+                        f.write(f"{secret_string}==>***REDACTED***\n")
+                    os.chmod(replace_file, 0o600)
+                    subprocess.run(
+                        ["git-filter-repo", "--replace-text", replace_file, "--force"],
+                        check=True, capture_output=True, text=True
+                    )
+                finally:
+                    try:
+                        if replace_file and os.path.exists(replace_file):
+                            os.unlink(replace_file)
+                    except Exception:
+                        pass
                 print_success("String redaction complete using git-filter-repo.")
             except Exception as e:
                 print_warning(f"git-filter-repo failed: {e}")
+                try:
+                    if replace_file and os.path.exists(replace_file):
+                        os.unlink(replace_file)
+                except Exception:
+                    pass
                 use_filter_repo = False
-        
-        # Fallback to filter-branch with sed
+
+        # Secure fallback removed: filter-branch + sed is shell-injection prone.
         if not use_filter_repo:
-            print_info("\nUsing git filter-branch with sed...")
-            print_warning("Note: This may not work perfectly with binary files.")
-            
-            # Create a safer sed command
-            sed_cmd = f"sed -i 's/{escaped_secret}/***REDACTED***/g'"
-            
-            cmd = [
-                "git", "filter-branch", "--force", "--tree-filter",
-                f"find . -type f -name '*.py' -o -name '*.js' -o -name '*.ts' -o -name '*.java' -o -name '*.go' -o -name '*.rb' -o -name '*.php' -o -name '*.env' -o -name '*.json' -o -name '*.yaml' -o -name '*.yml' -o -name '*.txt' -o -name '*.md' -o -name '*.sh' -o -name '*.bash' | xargs -I {{}} {sed_cmd} {{}} || true",
-                "--tag-name-filter", "cat", "--", "--all"
-            ]
-
-            env = os.environ.copy()
-            env["FILTER_BRANCH_SQUELCH_WARNING"] = "1"
-
-            print_info("Scanning text files and redacting string...")
-            subprocess.run(cmd, check=True, env=env)
-            print_success("Redaction complete across all branches.")
+            print_error("No safe redaction engine available. Install 'git-filter-repo' and retry.")
+            print_info("Refusing insecure git filter-branch/sed fallback for safety.")
+            return False
         
         print_info("\n✅ Redaction complete!")
         print_info("\nNext steps:")
@@ -635,33 +657,23 @@ def interactive_commit_manager():
 
         print_info(f"Initiating Ghost Clone into {temp_dir}...")
         try:
-            # FIX BUG #2: Use credential helper instead of exposing token in URL
-            # Write token to a temporary credential helper script
-            import stat
-            
-            # Create a temporary credential helper
-            helper_script = os.path.join(temp_dir, ".git_helper.sh")
-            with open(helper_script, 'w') as f:
-                f.write(f"#!/bin/bash\necho '{token}'\n")
-            os.chmod(helper_script, stat.S_IRUSR | stat.S_IWUSR | stat.S_IXUSR)  # 700 permissions
-            
-            # Configure git to use the helper
-            env = os.environ.copy()
-            env['GIT_ASKPASS'] = helper_script
-            
-            # Clone using the credential helper (token not visible in ps)
+            # Use the shared askpass helper: the token is supplied through the
+            # environment and never written to a script or placed in the URL.
+            from .git_auth import run_git_with_token
+
             clone_url = f"https://github.com/{repo_name}.git"
+            # Validate depth bounds
+            if depth is not None and not (1 <= depth <= 10000):
+                depth = 100
+            clone_target = os.path.join(temp_dir, "repo")
             clone_cmd = ["git", "clone"]
             if depth:
                 clone_cmd.extend(["--depth", str(depth)])
-            clone_cmd.extend([clone_url, temp_dir])
-            
-            subprocess.run(clone_cmd, check=True, capture_output=True, env=env)
-            
-            # Clean up helper script
-            os.remove(helper_script)
-            
-            os.chdir(temp_dir)
+            clone_cmd.extend(["--", clone_url, clone_target])
+
+            run_git_with_token(clone_cmd, token)
+
+            os.chdir(clone_target)
             print_success("Ghost Context Active.")
         except Exception as e:
             print_error(f"Ghost Clone failed: {e}")
@@ -738,10 +750,13 @@ def interactive_commit_manager():
                 subprocess.run(["git", "commit", "--amend"], check=True)
                 print_success("Commit message updated.")
             else:
+                if not re.match(r'^[0-9a-f]{4,40}$', selected['hash']):
+                    print_error("Invalid commit hash format.")
+                    return
                 print_warning("Technical Note: This requires an interactive rebase.")
-                print_info(f"Running: git rebase -i {selected['hash']}^")
+                print_info("Running interactive rebase (hash validated)")
                 # We launch the standard rebase tool for maximum reliability
-                subprocess.run(["git", "rebase", "-i", f"{selected['hash']}^"], check=True)
+                subprocess.run(["git", "rebase", "-i", "--", f"{selected['hash']}^"], check=True)
         
         elif action == '2':
             # Delete Commit logic
@@ -770,35 +785,32 @@ def interactive_commit_manager():
                 stashed = True
 
             # 3. FIX BUG #3: Use safe rebase with sequence editor
-            print_info(f"Dropping commit {selected['hash']}...")
+            if not re.match(r'^[0-9a-f]{4,40}$', selected['hash']):
+                print_error("Invalid commit hash format.")
+                return
+            print_info("Dropping commit [hash validated]...")
             try:
-                # Create a safe rebase sequence editor script
-                import tempfile
-                import stat
-                
-                # Create editor script that replaces 'pick' with 'drop' for our commit
-                editor_script = tempfile.mktemp(suffix='.sh')
-                with open(editor_script, 'w') as f:
-                    f.write(f"#!/bin/bash\n")
-                    f.write(f"# Auto-drop commit {selected['hash']}\n")
-                    f.write(f"sed -i.bak 's/^pick {selected['hash']}/drop {selected['hash']}/' \"$1\"\n")
-                
-                os.chmod(editor_script, stat.S_IRUSR | stat.S_IWUSR | stat.S_IXUSR)  # 700 permissions
-                
-                # Run interactive rebase with our custom sequence editor
-                env = os.environ.copy()
-                env['GIT_SEQUENCE_EDITOR'] = editor_script
-                
-                # Start from the parent of the commit to delete
-                parent_commit = f"{selected['hash']}^"
-                subprocess.run(["git", "rebase", "-i", parent_commit], check=True, env=env)
-                
-                # Clean up editor script and backup
+                # Secure mkstemp (no mktemp race, CWE-377)
+                fd, editor_script = tempfile.mkstemp(suffix='.sh')
                 try:
-                    os.remove(editor_script)
-                    os.remove(editor_script + '.bak')
-                except:
-                    pass
+                    with os.fdopen(fd, 'w') as f:
+                        f.write("#!/bin/bash\n")
+                        # Hash already hex-validated, safe to embed
+                        f.write(f"sed -i.bak 's/^pick {selected['hash']}/drop {selected['hash']}/' \"$1\"\n")
+                    os.chmod(editor_script, stat.S_IRUSR | stat.S_IWUSR | stat.S_IXUSR)
+                    env = os.environ.copy()
+                    env['GIT_SEQUENCE_EDITOR'] = editor_script
+                    parent_commit = f"{selected['hash']}^"
+                    subprocess.run(["git", "rebase", "-i", "--", parent_commit], check=True, env=env)
+                finally:
+                    try:
+                        os.remove(editor_script)
+                    except Exception:
+                        pass
+                    try:
+                        os.remove(editor_script + '.bak')
+                    except Exception:
+                        pass
                 
                 print_success("Commit deleted from history.")
                 print_info("Use 'git push --force-with-lease' to update remote.")

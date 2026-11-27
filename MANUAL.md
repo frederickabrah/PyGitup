@@ -1,6 +1,6 @@
 # PyGitUp User Manual
 
-**Version:** 2.4.1 (Security-Enhanced)  
+**Version:** 2.4.7 (Security-Enhanced)
 **Last Updated:** February 22, 2026
 
 ---
@@ -30,7 +30,7 @@
 
 PyGitUp is a **comprehensive GitHub automation platform** that combines:
 - 🔧 Git operations management
-- 🐙 GitHub API integration  
+- 🐙 GitHub API integration
 - 🔒 Security scanning & compliance
 - 🤖 AI-powered assistance
 - 📊 Intelligence & analytics
@@ -678,7 +678,7 @@ python pygitup.py --mode tui
 ║  │             │  │                                  │  ║
 ║  └─────────────┘  └──────────────────────────────────┘  ║
 ╠══════════════════════════════════════════════════════════╣
-║  Status Bar: ● Online | Profile: default | v2.4.1       ║
+║  Status Bar: ● Online | Profile: default | v2.4.7       ║
 ║  Footer: [q] Quit [←/→] Navigate [Enter] Select         ║
 ╚══════════════════════════════════════════════════════════╝
 ```
@@ -890,27 +890,27 @@ Edit `~/.pygitup_config/settings.json`:
 ### Troubleshooting TUI
 
 #### **Display Issues**
-- **Problem:** Garbled characters  
+- **Problem:** Garbled characters
   **Solution:** Ensure terminal supports UTF-8
 
-- **Problem:** Colors not showing  
+- **Problem:** Colors not showing
   **Solution:** Use terminal with 256 color support
 
-- **Problem:** Layout broken  
+- **Problem:** Layout broken
   **Solution:** Resize terminal window (min 80x24)
 
 #### **Input Issues**
-- **Problem:** Keys not responding  
+- **Problem:** Keys not responding
   **Solution:** Click on terminal window to focus
 
-- **Problem:** Can't type in chat  
+- **Problem:** Can't type in chat
   **Solution:** Press `Tab` to focus input field
 
 #### **Performance Issues**
-- **Problem:** Slow rendering  
+- **Problem:** Slow rendering
   **Solution:** Reduce terminal font size or disable animations
 
-- **Problem:** High CPU usage  
+- **Problem:** High CPU usage
   **Solution:** Disable auto-refresh in settings
 
 ### Best Practices
@@ -1087,35 +1087,35 @@ logging:
 
 ### General
 
-**Q: Is PyGitUp free?**  
+**Q: Is PyGitUp free?**
 A: Yes, completely free and open-source (MIT license).
 
-**Q: Does PyGitUp work with GitHub Enterprise?**  
+**Q: Does PyGitUp work with GitHub Enterprise?**
 A: Currently supports GitHub.com only. Enterprise support planned.
 
-**Q: Can I use PyGitUp without AI features?**  
+**Q: Can I use PyGitUp without AI features?**
 A: Yes! All core features work without AI. AI is opt-in only.
 
 ### Security
 
-**Q: How are tokens stored?**  
+**Q: How are tokens stored?**
 A: Encrypted using Fernet with PBKDF2 key derivation. Master password required.
 
-**Q: Is my code sent to AI providers?**  
+**Q: Is my code sent to AI providers?**
 A: Only small snippets for analysis. Full files are not transmitted.
 
-**Q: Does PyGitUp collect telemetry?**  
+**Q: Does PyGitUp collect telemetry?**
 A: No. All data stays local. Only GitHub API calls are made.
 
 ### Features
 
-**Q: Can I create custom templates?**  
+**Q: Can I create custom templates?**
 A: Currently using built-in templates. Custom template support planned.
 
-**Q: Does PyGitUp support GitLab or Bitbucket?**  
+**Q: Does PyGitUp support GitLab or Bitbucket?**
 A: Currently GitHub only. Migration feature supports importing from other platforms.
 
-**Q: Can I use PyGitUp in CI/CD pipelines?**  
+**Q: Can I use PyGitUp in CI/CD pipelines?**
 A: Yes! Use `--batch` mode for non-interactive execution.
 
 ---
@@ -1128,5 +1128,5 @@ A: Yes! Use `--batch` mode for non-interactive execution.
 
 ---
 
-**PyGitUp v2.4.1** - Professional GitHub Automation & Security Platform  
+**PyGitUp v2.4.7** - Professional GitHub Automation & Security Platform
 **License:** MIT | **Author:** Frederick Abraham

@@ -90,10 +90,11 @@ def setup_cicd_workflow(github_username, github_token, repo_name, config):
                             snippet = "\n".join(f_resp.text.splitlines()[:150])
                             code_context += f"\n--- {item['name']} ---\n{snippet}\n"
 
-                content = generate_ai_workflow(ai_key, repo_name, "\n".join(file_paths), code_context)
-            
-            if not content:
-                print_error("AI generation failed. Falling back to standard.")
+                content = generate_ai_workflow(config, repo_name, "\n".join(file_paths), code_context)
+
+            if not content or content.startswith("Error:"):
+                print_error(f"AI generation failed: {content or 'empty response'}. Falling back to standard.")
+                content = ""
                 choice = '1'
 
     if choice != '2':
@@ -158,7 +159,7 @@ def monitor_live_build(github_username, repo_name, github_token, config):
                 if conclusion == "failure" and ai_key:
                     choice = input("\nWould you like AI to debug this failure? (y/n): ").lower()
                     if choice == 'y':
-                        debug_build_failure(github_username, repo_name, run['id'], github_token, ai_key)
+                        debug_build_failure(github_username, repo_name, run['id'], github_token, config)
                 break
                 
             print_info("\nRefreshing in 10s... (Ctrl+C to stop)")
@@ -166,7 +167,7 @@ def monitor_live_build(github_username, repo_name, github_token, config):
     except KeyboardInterrupt:
         print_info("\nMonitoring stopped.")
 
-def debug_build_failure(username, repo, run_id, token, ai_key):
+def debug_build_failure(username, repo, run_id, token, config):
     """Downloads failed build logs and uses AI to explain the error."""
     print_info("📡 Downloading build logs...")
     log_resp = get_workflow_run_logs(username, repo, token, run_id)
@@ -180,7 +181,7 @@ def debug_build_failure(username, repo, run_id, token, ai_key):
                         combined_logs += f.read().decode('utf-8', errors='ignore')
                 
                 print_info("🤖 AI is analyzing logs for the root cause...")
-                analysis = analyze_failed_log(ai_key, combined_logs)
+                analysis = analyze_failed_log(config, combined_logs)
                 if analysis:
                     console.print(Panel(analysis, title="AI Debugging Report", border_style="red"))
                 else:

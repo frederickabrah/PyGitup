@@ -1,6 +1,17 @@
+import re
 import subprocess
 import questionary
 from ..utils.ui import print_success, print_error, print_info, print_header
+
+
+def _validate_tag_name(name):
+    if not name or len(name) > 255:
+        return False
+    if name.startswith("-") or ".." in name:
+        return False
+    if not re.match(r'^[a-zA-Z0-9._\-/]+$', name):
+        return False
+    return True
 
 def manage_tags(args):
     """Handle tag management operations with styled output."""
@@ -26,23 +37,22 @@ def manage_tags(args):
             print_info("Listing all tags:")
             subprocess.run(["git", "tag"], check=True)
         elif action == "create":
-            if not tag_name:
-                print_error("Tag name is required.")
+            if not tag_name or not _validate_tag_name(tag_name):
+                print_error("Invalid tag name.")
                 return
-            command = ["git", "tag"]
             if message:
-                command.extend(["-a", tag_name, "-m", message])
+                command = ["git", "tag", "-a", tag_name, "-m", message]
             else:
-                command.append(tag_name)
+                command = ["git", "tag", "--", tag_name]
             print_info(f"Creating new tag: {tag_name}")
             subprocess.run(command, check=True)
             print_success(f"Tag '{tag_name}' created.")
         elif action == "delete":
-            if not tag_name:
-                print_error("Tag name is required.")
+            if not tag_name or not _validate_tag_name(tag_name):
+                print_error("Invalid tag name.")
                 return
             print_info(f"Deleting tag: {tag_name}")
-            subprocess.run(["git", "tag", "-d", tag_name], check=True)
+            subprocess.run(["git", "tag", "-d", "--", tag_name], check=True)
             print_success(f"Tag '{tag_name}' deleted.")
     except subprocess.CalledProcessError as e:
         print_error(f"Git command failed: {e}")

@@ -19,9 +19,13 @@ def manage_stashes(args):
 
     try:
         if action == "save":
-            command = ["git", "stash", "save"]
+            command = ["git", "stash", "push", "-m"]
             if message:
-                command.append(message)
+                # Prevent option injection via message starting with -
+                safe_msg = message if not message.lstrip().startswith("-") else f"stash: {message}"
+                command.append(safe_msg)
+            else:
+                command.append("PyGitUp stash")
             print_info("Saving current changes to a new stash.")
             subprocess.run(command, check=True)
             print_success("Changes stashed.")

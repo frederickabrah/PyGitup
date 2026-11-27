@@ -29,7 +29,7 @@ def is_newer(latest, current):
 def check_for_updates():
     """Checks GitHub for a newer version using robust Regex parsing."""
     try:
-        response = requests.get(GITHUB_RAW_VERSION_URL, timeout=5)
+        response = requests.get(GITHUB_RAW_VERSION_URL, timeout=5, verify=True, allow_redirects=False)
         if response.status_code == 200:
             content = response.text
             # Regex to find __version__ = "X.Y.Z" regardless of spaces or comments
@@ -47,49 +47,78 @@ def check_for_updates():
             print_warning(f"Update check skipped: {e}")
 
 def perform_update():
-    """Executes a deep full-system update."""
+    """Executes a deep full-system update (hardened)."""
+    print_warning("Update will fetch code and execute installer. Verify source before proceeding.")
+    confirm2 = input("Type 'UPDATE' to confirm you trust https://github.com/frederickabrah/PyGitUp: ").strip()
+    if confirm2 != "UPDATE":
+        print_info("Update cancelled.")
+        return
     print_info("Initiating update sequence...")
-    
+
     try:
         # Determine package root more robustly
         import pygitup
         package_base = os.path.dirname(os.path.abspath(pygitup.__file__))
         package_root = os.path.dirname(package_base)
         original_cwd = os.getcwd()
-        
+
         # Check if we are in a git repository
         try:
             # Use git to find the real top-level directory
-            root_check = subprocess.run(["git", "-C", package_root, "rev-parse", "--show-toplevel"], 
+            root_check = subprocess.run(["git", "-C", package_root, "rev-parse", "--show-toplevel"],
                                       capture_output=True, text=True)
             if root_check.returncode == 0:
-                package_root = root_check.stdout.strip()
+                candidate = root_check.stdout.strip()
+                # Ensure candidate is inside expected package tree to avoid traversal
+                if candidate and os.path.isdir(os.path.join(candidate, ".git")):
+                    package_root = candidate
         except Exception:
             pass
 
         if os.path.exists(os.path.join(package_root, ".git")):
             print_info(f"Synchronizing source at: {package_root}")
+            # Verify origin is the expected upstream before pulling (supply-chain guard)
+            try:
+                origin = subprocess.run(["git", "-C", package_root, "remote", "get-url", "origin"],
+                                        capture_output=True, text=True, timeout=10)
+                origin_url = origin.stdout.strip() if origin.returncode == 0 else ""
+                allowed = ("github.com/frederickabrah/PyGitUp", "github.com/frederickabrah/pygitup")
+                if not any(a.lower() in origin_url.lower() for a in allowed):
+                    print_error(f"Refusing update: origin '{origin_url}' is not the official upstream.")
+                    return
+            except Exception as e:
+                print_error(f"Could not verify origin: {e}")
+                return
             os.chdir(package_root)
-            
-            # 1. Pull latest code
-            result = subprocess.run(["git", "pull", "origin", "main"], capture_output=True, text=True)
-            
+
+            # 1. Fetch + fast-forward only (no merge, no arbitrary pull)
+            result = subprocess.run(["git", "fetch", "--", "origin", "main"], capture_output=True, text=True)
+            if result.returncode != 0:
+                print_error(f"Fetch Failed: {result.stderr.strip()}")
+                os.chdir(original_cwd)
+                return
+            # Show what would change and require no local divergence
+            result = subprocess.run(["git", "merge", "--ff-only", "origin/main"], capture_output=True, text=True)
+
             if result.returncode == 0:
                 print_success("Code successfully synchronized.")
-                
-                # 2. Update dependencies and entry points
-                print_info("Updating system environment...")
-                subprocess.run([sys.executable, "-m", "pip", "install", "-e", "."], capture_output=True)
-                
-                print_success("PyGitUp successfully updated!")
-                print_info("Please restart the tool to apply changes.")
+                print_warning("Skipping automatic 'pip install -e .' for safety.")
+                print_info("To complete update manually, run: pip install -e . --require-hashes (if hashes provided)")
+                print_info("Please review 'git log origin/main --oneline -5' before installing.")
+
                 os.chdir(original_cwd)
-                sys.exit(0)
             else:
-                print_error(f"Sync Failed: {result.stderr.strip()}")
+                print_error(f"Sync Failed (ff-only blocked to avoid overwrite): {result.stderr.strip()}")
+                try:
+                    os.chdir(original_cwd)
+                except Exception:
+                    pass
         else:
             print_error("Installation is not a Git repository. Update via 'pip install --upgrade .'")
-            
-        os.chdir(original_cwd)
+
+        try:
+            os.chdir(original_cwd)
+        except Exception:
+            pass
     except Exception as e:
         print_error(f"Update failed: {e}")

@@ -319,6 +319,18 @@ class VulnerabilityDatabase:
 # DEPENDENCY SCANNING
 # =============================================================================
 
+def _iter_pip_audit_entries(payload):
+    """Normalize both legacy dict and modern list pip-audit JSON output."""
+    if isinstance(payload, dict):
+        for package_name, package_data in payload.items():
+            if isinstance(package_data, dict):
+                yield package_name, package_data
+    elif isinstance(payload, list):
+        for item in payload:
+            if isinstance(item, dict):
+                yield item.get("name", "unknown"), item
+
+
 def scan_dependencies_pip_audit() -> List[DependencyVulnerability]:
     """
     Scan dependencies using pip-audit.
@@ -338,64 +350,52 @@ def scan_dependencies_pip_audit() -> List[DependencyVulnerability]:
 
         if result.stdout:
             dep_vulns = json.loads(result.stdout)
-            
-            # pip-audit returns a dict where keys are package names
-            if isinstance(dep_vulns, dict):
-                for pkg_name, pkg_data in dep_vulns.items():
-                    if not isinstance(pkg_data, dict):
-                        continue
-                    
-                    # Get vulnerabilities for this package
-                    vulns_list = pkg_data.get('vulns', [])
-                    if not vulns_list:
-                        continue
-                    
-                    for vuln in vulns_list:
-                        if not isinstance(vuln, dict):
-                            continue
-                            
-                        severity = VulnerabilitySeverity.HIGH
-                        cvss_score = 0.0
 
-                        # Parse severity from CVSS
-                        cvss_data = vuln.get('CVSS')
-                        if cvss_data:
-                            if isinstance(cvss_data, dict):
-                                cvss_score = cvss_data.get('score', 0.0)
-                            elif isinstance(cvss_data, (int, float)):
-                                cvss_score = cvss_data
-                            
-                            if cvss_score >= 9.0:
-                                severity = VulnerabilitySeverity.CRITICAL
-                            elif cvss_score >= 7.0:
-                                severity = VulnerabilitySeverity.HIGH
-                            elif cvss_score >= 4.0:
-                                severity = VulnerabilitySeverity.MEDIUM
-                            else:
-                                severity = VulnerabilitySeverity.LOW
+            # Modern pip-audit emits a list; older versions emitted a dict.
+            for pkg_name, pkg_data in _iter_pip_audit_entries(dep_vulns):
+                vulns_list = pkg_data.get('vulns', []) or []
+                for vuln in vulns_list:
+                    if not isinstance(vuln, dict):
+                        continue
 
-                        # Get fixed versions
-                        fixed_versions = vuln.get('fix_versions', [])
-                        if isinstance(fixed_versions, list) and len(fixed_versions) > 0:
-                            fixed_version = fixed_versions[0]
+                    severity = VulnerabilitySeverity.HIGH
+                    cvss_score = 0.0
+                    cvss_data = vuln.get('CVSS')
+                    if cvss_data:
+                        if isinstance(cvss_data, dict):
+                            cvss_score = cvss_data.get('score', 0.0)
+                        elif isinstance(cvss_data, (int, float)):
+                            cvss_score = cvss_data
+
+                        if cvss_score >= 9.0:
+                            severity = VulnerabilitySeverity.CRITICAL
+                        elif cvss_score >= 7.0:
+                            severity = VulnerabilitySeverity.HIGH
+                        elif cvss_score >= 4.0:
+                            severity = VulnerabilitySeverity.MEDIUM
                         else:
-                            fixed_version = None
+                            severity = VulnerabilitySeverity.LOW
 
-                        vulnerabilities.append(DependencyVulnerability(
-                            id=vuln.get('id', 'UNKNOWN'),
-                            package_name=pkg_name,
-                            installed_version=pkg_data.get('version', 'unknown'),
-                            vulnerable_version_range=vuln.get('details', ''),
-                            fixed_version=fixed_version,
-                            severity=severity,
-                            cve_id=vuln.get('id'),
-                            cwe_id=None,
-                            title=vuln.get('summary', vuln.get('details', ''))[:100],
-                            description=vuln.get('details', ''),
-                            cvss_score=cvss_score,
-                            published_at=vuln.get('published'),
-                            updated_at=vuln.get('modified')
-                        ))
+                    fixed_versions = vuln.get('fix_versions', [])
+                    fixed_version = fixed_versions[0] if isinstance(fixed_versions, list) and fixed_versions else None
+                    details = vuln.get('details') or ''
+                    title = (vuln.get('summary') or details)[:100]
+
+                    vulnerabilities.append(DependencyVulnerability(
+                        id=vuln.get('id', 'UNKNOWN'),
+                        package_name=pkg_name,
+                        installed_version=pkg_data.get('version', 'unknown'),
+                        vulnerable_version_range=details,
+                        fixed_version=fixed_version,
+                        severity=severity,
+                        cve_id=vuln.get('id'),
+                        cwe_id=None,
+                        title=title,
+                        description=details,
+                        cvss_score=cvss_score,
+                        published_at=vuln.get('published'),
+                        updated_at=vuln.get('modified')
+                    ))
     except FileNotFoundError:
         print_warning("'pip-audit' not installed. Run: pip install pip-audit")
     except subprocess.TimeoutExpired:

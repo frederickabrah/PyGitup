@@ -11,6 +11,8 @@ from ..utils.analytics import calculate_health_score, predict_growth_v2
 from ..utils.security import run_local_sast_scan
 from ..utils.validation import get_current_repo_context, validate_file_path, validate_repo_name
 import os
+import re
+import json
 import subprocess
 import shlex
 import difflib
@@ -411,20 +413,24 @@ class PyGitUpTUI(App):
         """Persists the current chat history to disk with secret scrubbing."""
         try:
             config_dir = os.path.join(os.path.expanduser("~"), ".pygitup_config")
+            os.makedirs(config_dir, mode=0o700, exist_ok=True)
             session_file = os.path.join(config_dir, "last_session.json")
-            
+
             # Scrub sensitive data before saving
             import copy
             scrubbed_history = copy.deepcopy(self.chat_history)
             token_pattern = r'(ghp_|github_pat_|gho_|ghu_|ghs_|ghr_)[a-zA-Z0-9_]{16,}'
-            
+
             for msg in scrubbed_history:
                 if msg.get('text'):
                     msg['text'] = re.sub(token_pattern, "[REDACTED TOKEN]", msg['text'])
-            
+
             with open(session_file, 'w') as f:
                 json.dump(scrubbed_history, f, indent=2)
-        except Exception: pass
+            if os.name != 'nt':
+                os.chmod(session_file, 0o600)
+        except Exception as e:
+            self.notify(f"Chat history could not be saved: {e}", severity="warning")
 
     def load_chat_session(self):
         """Loads the previous chat history from disk."""
@@ -434,7 +440,7 @@ class PyGitUpTUI(App):
             if os.path.exists(session_file):
                 with open(session_file, 'r') as f:
                     self.chat_history = json.load(f)
-                
+
                 # Render history to log
                 log = self.query_one("#chat-log")
                 log.write(RichMarkdown("# ⏳ Session Restored"))
@@ -442,11 +448,11 @@ class PyGitUpTUI(App):
                     role = "You" if msg['role'] == 'user' else "AI Assistant"
                     if msg.get('text'):
                         # Strip thought tags for history display to keep it clean
-                        import re
                         display_text = re.sub(r'<thought>.*?</thought>', '', msg['text'], flags=re.DOTALL).strip()
                         if display_text:
                             log.write(RichMarkdown(f"---\n**{role}**\n{display_text}"))
-        except Exception: pass
+        except Exception as e:
+            self.notify(f"Chat history could not be restored: {e}", severity="warning")
 
     async def update_status_bar(self):
         """Monitors connectivity in a non-blocking worker."""
@@ -664,9 +670,7 @@ class PyGitUpTUI(App):
             self.run_worker(self.mentor_task(processed_query))
 
     async def mentor_task(self, initial_query):
-        from ..utils.ai import code_mentor_chat
         from ..utils.agent_tools import execute_agent_tool
-        import re
         
         turn_count = 0
         max_turns = 10
@@ -685,13 +689,12 @@ class PyGitUpTUI(App):
                 
                 ctx = await self.gather_context_async()
                 config = load_config()
-                ai_key = config["github"].get("ai_api_key")
-                
+
                 # UX: Prune history to prevent context overflow (keep last 20 messages)
                 self.chat_history = self.chat_history[-20:]
-                
-                # Pass history WITHOUT a redundant query parameter to ensure strict alternation
-                resp = code_mentor_chat(ai_key, None, ctx, history=self.chat_history)
+
+                # Pass the config so provider/key resolution stays centralized.
+                resp = code_mentor_chat(config, None, ctx, history=self.chat_history)
                 agent_msg = {"role": "model", "text": resp['text'], "tool_calls": resp['tool_calls']}
                 self.chat_history.append(agent_msg)
                 
@@ -718,7 +721,14 @@ class PyGitUpTUI(App):
                 self.query_one("#chat-log").write(RichMarkdown(f"⚙️ **Agent is executing {len(resp['tool_calls'])} tool(s)...**"))
 
                 for tc in resp['tool_calls']:
-                    if tc['name'] in ["write_file", "patch_file", "run_shell", "github_issue", "ask_user"]:
+                    needs_confirmation = tc['name'] in [
+                        "write_file", "patch_file", "run_shell", "github_issue",
+                        "ask_user", "github_repo", "github_social",
+                        "fetch_web_content", "git_manager",
+                    ]
+                    if tc['name'] == "github_repo" and tc['args'].get("action") == "info":
+                        needs_confirmation = False
+                    if needs_confirmation:
                         # This logic handles tools that require user confirmation or extra input
                         self.pending_tool = tc
                         
@@ -790,7 +800,7 @@ class PyGitUpTUI(App):
                         elif tc['name'] == "github_issue" and tc['args'].get('action') == "comment":
                             try:
                                 tc['args']['body'] = user_val
-                                result = execute_agent_tool(tc['name'], tc['args'])
+                                result = execute_agent_tool(tc['name'], tc['args'], confirmed=True)
                                 self.query_one("#chat-log").write(RichMarkdown(f"💬 **Comment Posted**"))
                             except Exception as e:
                                 self.query_one("#chat-log").write(RichMarkdown(f"❌ **Comment Error:** {e}"))
@@ -809,7 +819,7 @@ class PyGitUpTUI(App):
 
                             self.query_one("#chat-log").write(RichMarkdown(f"✅ **APPROVED:** `{tc['name']}`"))
                             try:
-                                result = execute_agent_tool(tc['name'], tc['args'])
+                                result = execute_agent_tool(tc['name'], tc['args'], confirmed=True)
                             except Exception as e:
                                 self.query_one("#chat-log").write(RichMarkdown(f"❌ **Tool Execution Error:** {e}"))
                                 result = {"error": f"Tool failed: {e}"}
@@ -894,16 +904,24 @@ class PyGitUpTUI(App):
         
         original_cwd = os.getcwd()
         try:
+            valid_repo, repo_error = validate_repo_name(name)
+            if not valid_repo:
+                raise ValueError(repo_error)
+
             os.chdir(path)
             subprocess.run(["git", "init"], check=True, capture_output=True)
             subprocess.run(["git", "add", "."], check=True, capture_output=True)
             subprocess.run(["git", "commit", "-m", "Deployment via PyGitUp", "--allow-empty"], capture_output=True)
+            subprocess.run(["git", "branch", "-M", "main"], check=True, capture_output=True)
             config = load_config()
             user, token = get_github_username(config), get_github_token(config)
             from ..github.api import create_repo, get_repo_info
+            from ..project.project_ops import push_to_github
             if get_repo_info(user, name, token).status_code != 200:
                 create_repo(user, name, token, description=desc, private=private)
-            subprocess.run(["git", "push", "-u", "--force", f"https://{token}@github.com/{user}/{name}.git", "main"], check=True, capture_output=True)
+            pushed, message = push_to_github(name, user, token)
+            if not pushed:
+                raise RuntimeError(message)
             add_log("[green]SUCCESS! 🚀[/green]")
             self.notify("Project Uploaded")
         except Exception as e:
@@ -939,11 +957,9 @@ class PyGitUpTUI(App):
     async def ai_gen_task(self):
         log = self.query_one("#ai-lab-log")
         config = load_config()
-        ai_key = config["github"].get("ai_api_key")
-        from ..utils.ai import get_git_diff, generate_ai_commit_message
         diff = get_git_diff()
         if diff:
-            msg = generate_ai_commit_message(ai_key, diff)
+            msg = generate_ai_commit_message(config, diff)
             if msg:
                 self.query_one("#ai-commit-msg").value = msg
                 log.update("[green]Generated![/green]")

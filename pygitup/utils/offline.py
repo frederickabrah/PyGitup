@@ -64,6 +64,11 @@ def queue_offline_commit(config, args=None):
     try:
         with open(queue_file, 'w') as f:
             json.dump(queue, f, indent=2)
+        try:
+            if os.name != 'nt':
+                os.chmod(queue_file, 0o600)
+        except Exception:
+            pass
         print_success("Commit queued for next online session.")
         print_info(f"Queue file: {queue_file}")
     except Exception as e:
@@ -140,6 +145,11 @@ def process_offline_queue(github_username, github_token, config, args=None):
     try:
         with open(queue_file, 'w') as f:
             json.dump(queue, f, indent=2)
+        try:
+            if os.name != 'nt':
+                os.chmod(queue_file, 0o600)
+        except Exception:
+            pass
         print_success(f"Processed {processed} commits from queue.")
     except Exception as e:
         print_error(f"Error saving updated queue: {e}")

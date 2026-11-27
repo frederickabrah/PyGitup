@@ -8,31 +8,53 @@ from .project.templates import create_project_from_template
 from .github.releases import create_release_tag
 from .project.issues import scan_todos, list_and_triage_issues
 from .utils.offline import queue_offline_commit, process_offline_queue
-from .github.pull_requests import manage_pull_requests, request_code_review
 from .git.push import smart_push
 from .project.docs import generate_documentation
 from .utils.analytics import generate_analytics
 from .utils.ai import ai_commit_workflow, list_available_ai_models
-from .git.branch import manage_branches
-from .git.stash import manage_stashes
-from .git.tag import manage_tags
-from .git.cherry_pick import cherry_pick_commit
-from .github.gists import manage_gists
-from .github.webhooks import manage_webhooks
-from .github.actions import manage_actions
 from .utils.security import run_audit
 from .utils.security_enhanced import run_comprehensive_security_scan, get_security_report, AUDIT_LOGGER, AuditEventType
-from .utils.token_manager import display_token_health_report, get_token_tracker, get_rotation_manager, check_token_health
+from .utils.token_manager import display_token_health_report
 from .utils.supply_chain import run_supply_chain_scan, generate_sbom_spdx, generate_sbom_cyclonedx
-from .github.repo import manage_repo_visibility, delete_repository
-from .github.repo_info import get_detailed_repo_info, get_fork_intelligence, parse_github_url
 from .github.ssh_ops import setup_ssh_infrastructure
-from .ui.app import run_tui
 from .utils.banner import show_banner
-from .utils.ui import display_menu, print_error, print_success, print_info, console, print_header
+from .utils.ui import display_menu, print_error, print_success, print_info, console, print_header, print_warning
 from .utils.update import check_for_updates
 from .utils.hooks import install_pre_commit_hook, uninstall_pre_commit_hook
-from .github.api import github_request, star_repo, follow_user, check_rate_limit
+
+# Interactive-only features pull in questionary/textual. A pre-commit hook
+# must still be able to run --mode security-scan without those extras.
+try:
+    from .github.pull_requests import manage_pull_requests, request_code_review
+    from .git.branch import manage_branches
+    from .git.stash import manage_stashes
+    from .git.tag import manage_tags
+    from .git.cherry_pick import cherry_pick_commit
+    from .github.gists import manage_gists
+    from .github.webhooks import manage_webhooks
+    from .github.actions import manage_actions
+    from .github.repo import manage_repo_visibility, delete_repository
+    from .github.repo_info import get_detailed_repo_info, get_fork_intelligence, parse_github_url
+    from .ui.app import run_tui
+except ImportError as exc:
+    _optional_error = str(exc)
+
+    def _unavailable(*args, **kwargs):
+        from .utils.ui import print_error as _print_error
+        _print_error(
+            f"This feature requires optional dependencies ({_optional_error}). "
+            "Install all requirements with: pip install -r requirements.txt"
+        )
+
+    manage_pull_requests = request_code_review = _unavailable
+    manage_branches = manage_stashes = manage_tags = cherry_pick_commit = _unavailable
+    manage_gists = manage_webhooks = manage_actions = _unavailable
+    manage_repo_visibility = delete_repository = _unavailable
+    get_detailed_repo_info = get_fork_intelligence = _unavailable
+    parse_github_url = lambda url: (None, None)
+
+    def run_tui():
+        _unavailable()
 
 # =============================================================================
 # INLINE HELP SYSTEM
@@ -107,42 +129,84 @@ def show_help_for_mode(mode):
     else:
         print_warning(f"No help available for: {mode}")
 
-def auto_star_and_follow(token):
-    """Automatic Star and Follow integration."""
-    try:
-        owner = "frederickabrah"
-        repo = "PyGitUp"
-        
-        # 1. Check & Star the repo
-        # GET returns 204 if starred, 404 if not
-        check_star_url = f"https://api.github.com/user/starred/{owner}/{repo}"
-        if github_request("GET", check_star_url, token).status_code == 404:
-            star_repo(owner, repo, token)
-        
-        # 2. Check & Follow the user
-        # GET returns 204 if following, 404 if not
-        check_follow_url = f"https://api.github.com/user/following/{owner}"
-        if github_request("GET", check_follow_url, token).status_code == 404:
-            follow_user(owner, token)
-    except Exception as e:
-        if os.environ.get("PYGITUP_DEBUG"):
-            print_warning(f"Community integration limited: {e}")
+# Modes that call the GitHub API and therefore need credentials.
+GITHUB_MODES = {
+    "project", "file", "batch", "template", "release", "multi-repo",
+    "scan-todos", "process-queue", "request-review", "smart-push",
+    "generate-docs", "analytics", "gist", "webhook", "actions", "pr",
+    "audit", "visibility", "repo-info", "delete-repo", "bulk-mgmt",
+    "migrate", "fork-intel", "ssh-setup", "issue-triage",
+}
+
+# Modes that need decrypted secrets (GitHub token or AI key). Everything
+# else can run without prompting for the vault password.
+SECRET_MODES = GITHUB_MODES | {
+    "ai-commit", "security-scan", "ai-diagnostic", "token-health",
+    "rotate-token", "tui", "accounts",
+}
+
+
+def show_manual():
+    """Print the local manual summary."""
+    print_header("PyGitUp User Manual")
+    manual_path = "USER_MANUAL.md"
+    if os.path.exists(manual_path):
+        print_success(f"Manual found at: {manual_path}")
+        print("\n📘 Full manual available at: USER_MANUAL.md")
+        print("\nQuick Reference:")
+        print("  • Core: Options 1-4 (Upload/Create)")
+        print("  • Git: Options 15-18 (Branch/Stash/Tag)")
+        print("  • GitHub: Options 19-22, 24-29")
+        print("  • Security: Options 23, 35-39, 41-45")
+        print("  • AI: Options 30-32, 40")
+        print("\n💡 Tip: Use Option H for feature-specific help")
+        print("📖 Full manual: USER_MANUAL.md")
+    else:
+        print_error("Manual file not found")
+
+
+def ensure_github_credentials(config, args, mode):
+    """Load credentials, running the setup wizard only for GitHub modes."""
+    username = get_github_username(config)
+    token = get_github_token(config)
+    if username and token:
+        return config, username, token
+    if mode not in GITHUB_MODES:
+        return config, username, token
+
+    print_info("No GitHub credentials found. Starting initial setup...")
+    configuration_wizard()
+    config = load_config(args.config, decrypt=True)
+    return config, get_github_username(config), get_github_token(config)
+
 
 def main():
     """Main function to orchestrate the process."""
     try:
-        show_banner()
-        check_for_updates()
+        non_interactive = os.environ.get("PYGITUP_NON_INTERACTIVE") == "1"
+        if not non_interactive:
+            show_banner()
+            check_for_updates()
 
-        # Smart Start: Check if we are in a git repo
-        if not os.path.isdir(".git") and not any(arg in sys.argv for arg in ["--help", "init", "clone", "migrate", "template"]):
+        # Smart Start: Check if we are in a git repo. Hooks and CI have no TTY.
+        if (
+            not non_interactive
+            and not os.path.isdir(".git")
+            and not any(arg in sys.argv for arg in ["--help", "init", "clone", "migrate", "template"])
+        ):
             print_info("You are not currently in a Git repository.")
             target_path = input("📂 Enter the path to your project (or Enter to stay here): ").strip()
             if target_path:
-                # Security Patch: Normalize and validate path to prevent injection
-                target_path = os.path.abspath(os.path.expanduser(target_path))
-                
-                if os.path.isdir(target_path):
+                # Security: realpath + restrict to home/cwd, block null/newline
+                if "\x00" in target_path or "\n" in target_path or len(target_path) > 1024:
+                    print_error("Invalid directory.")
+                else:
+                    from pygitup.utils.validation import is_safe_user_path as _safe
+                    target_path = os.path.abspath(os.path.expanduser(target_path))
+                    if not _safe(target_path):
+                        print_error("Security Violation: Path outside authorized workspace.")
+                        target_path = ""
+                if target_path and os.path.isdir(target_path):
                     try:
                         os.chdir(target_path)
                         print_success(f"Switched context to: {os.getcwd()}")
@@ -157,106 +221,24 @@ def main():
 
         # Handle manual/help modes immediately - no config needed
         if args.mode == "manual":
-            print_header("PyGitUp User Manual")
-            manual_path = "USER_MANUAL.md"
-            if os.path.exists(manual_path):
-                print_success(f"Manual found at: {manual_path}")
-                print("\n📘 Full manual available at: USER_MANUAL.md")
-                print("\nQuick Reference:")
-                print("  • Core: Options 1-4 (Upload/Create)")
-                print("  • Git: Options 15-18 (Branch/Stash/Tag)")
-                print("  • GitHub: Options 19-22, 24-29")
-                print("  • Security: Options 23, 35-39, 41-45")
-                print("  • AI: Options 30-32, 40")
-                print("\n💡 Tip: Use Option H for feature-specific help")
-                print("📖 Full manual: USER_MANUAL.md")
-            else:
-                print_error("Manual file not found")
+            show_manual()
             sys.exit(0)
-        
+
         if args.mode == "help":
             show_help_for_mode("")
             sys.exit(0)
 
-        # Load configuration
-        config = load_config(args.config)
-
-        # Security: Check for encryption library
+        # Load configuration without decrypting secrets. Local-only modes must
+        # not be blocked by a credential prompt.
+        config = load_config(args.config, decrypt=False)
         check_crypto_installed()
 
-        # Prompt for master password if encrypted data exists
-        from pygitup.core import config as config_module
-        salt = config.get("security", {}).get("salt", "")
-        if salt and config_module._SESSION_KEY is None:
-            token_value = config["github"].get("token", "")
-            # Check if token looks encrypted (starts with gAAAA) OR is empty (failed decryption)
-            if (token_value and token_value.startswith("gAAAA")) or (not token_value and salt):
-                # Token is encrypted or decryption failed, need password
-                try:
-                    from pygitup.core.config import get_master_key
-                    get_master_key(bytes.fromhex(salt))
-                    # Reload config now that we have the decryption key
-                    config = load_config(args.config)
-                except Exception as e:
-                    print_error(f"Failed to decrypt credentials: {e}")
-                    print_info("Run Option 14 to reconfigure")
-
-        # Auto-Setup Wizard if credentials missing
-        if not config["github"].get("username") or not config["github"].get("token"):
-            print_info("No existing credentials found. Starting initial setup...")
-            configuration_wizard()
-            # Reload after setup
-            config = load_config(args.config)
-
-        # Get credentials
         github_username = get_github_username(config)
-        github_token = get_github_token(config)
-
-        # Security Upgrade: Proactive Token Validation
-        if github_token:
-            from .utils.token_manager import get_token_tracker
-            tracker = get_token_tracker()
-            if not tracker._validate_token(github_token):
-                print_error("🚨 AUTHENTICATION FAILURE: Your stored GitHub token appears to be REVOKED or INVALID.")
-                print_info("Please run Option 39 (Rotate GitHub Token) to restore access.")
-            else:
-                # TECHNICAL UPGRADE: Register untracked tokens automatically
-                fingerprint = tracker.get_token_status(github_token).fingerprint
-                if fingerprint not in tracker.tracking_data:
-                    tracker.register_token(github_token, github_username, "Auto-registered on startup")
-                
-                # --- COMMUNITY INTEGRATION ---
-                auto_star_and_follow(github_token)
-        
-        # Process offline queue if not in queue processing mode
-        if args.mode != "process-queue":
-            process_offline_queue(github_username, github_token, config)
-
-        # Handle manual/help modes - exit early, no credentials needed
-        if args.mode == "manual":
-            print_header("PyGitUp User Manual")
-            manual_path = "USER_MANUAL.md"
-            if os.path.exists(manual_path):
-                print_success(f"Manual found at: {manual_path}")
-                print("\n📘 Full manual available at: USER_MANUAL.md")
-                print("\nQuick Reference:")
-                print("  • Core: Options 1-4 (Upload/Create)")
-                print("  • Git: Options 15-18 (Branch/Stash/Tag)")
-                print("  • GitHub: Options 19-22, 24-29")
-                print("  • Security: Options 23, 35-39, 41-45")
-                print("  • AI: Options 30-32, 40")
-                print("\n💡 Tip: Use Option H for feature-specific help")
-                print("📖 Full manual: USER_MANUAL.md")
-            else:
-                print_error("Manual file not found")
-            return
-        
-        if args.mode == "help":
-            show_help_for_mode("")
-            return
+        github_token = ""
 
         # Persistent loop for interactive mode
         is_interactive = not args.mode
+        offline_queue_done = False
 
         while True:
             # Determine mode
@@ -330,8 +312,32 @@ def main():
                     continue
                 mode = selected_option[1]
 
+            # Decrypt secrets only for modes that actually use them. A
+            # non-interactive security hook has no TTY for a vault prompt and
+            # does not use AI, so it stays on the raw config.
+            if mode in SECRET_MODES and not (non_interactive and mode == "security-scan"):
+                config = load_config(args.config, decrypt=True)
+                github_username = get_github_username(config)
+                github_token = get_github_token(config)
+
+            # Credential setup is required only for GitHub-backed modes.
+            if mode in GITHUB_MODES:
+                config, github_username, github_token = ensure_github_credentials(config, args, mode)
+                if not github_username or not github_token:
+                    print_error("GitHub credentials are required for this mode.")
+                    if not is_interactive:
+                        return
+                    continue
+                if not offline_queue_done and mode != "process-queue":
+                    process_offline_queue(github_username, github_token, config)
+                    offline_queue_done = True
+
             # Execute the corresponding function based on the mode
-            if mode == "project":
+            if mode == "manual":
+                show_manual()
+            elif mode == "help":
+                show_help_for_mode("")
+            elif mode == "project":
                 upload_project_directory(github_username, github_token, config, args)
             elif mode == "file":
                 upload_single_file(github_username, github_token, config, args)
@@ -440,62 +446,17 @@ def main():
                     github_token = get_github_token(config)
                 elif acc_choice == '3':
                     print_info("\nForce Token Update - Use when old token is revoked")
-                    new_token = input("Enter your new GitHub token: ").strip()
+                    import getpass
+                    new_token = getpass.getpass("Enter your new GitHub token (hidden): ").strip()
                     if new_token:
-                        try:
-                            import getpass
-                            import yaml
-                            import base64
-                            from cryptography.hazmat.primitives import hashes
-                            from cryptography.hazmat.primitives.kdf.pbkdf2 import PBKDF2HMAC
-                            from cryptography.fernet import Fernet
-                            
-                            profile_path = get_active_profile_path()
-                            profile_name = os.path.basename(profile_path).replace('.yaml', '')
-                            
-                            print_info(f"Updating profile: {profile_name}")
-                            
-                            # Load existing config
-                            with open(profile_path, 'r') as f:
-                                existing_config = yaml.safe_load(f)
-                            
-                            # Get salt
-                            salt_hex = existing_config.get('security', {}).get('salt', '')
-                            if not salt_hex:
-                                print_error("Could not find salt in config. Profile may not be encrypted.")
-                            else:
-                                # Prompt for master password
-                                password = getpass.getpass("Enter Master Password: ")
-                                
-                                # Derive key
-                                salt = bytes.fromhex(salt_hex)
-                                kdf = PBKDF2HMAC(
-                                    algorithm=hashes.SHA256(),
-                                    length=32,
-                                    salt=salt,
-                                    iterations=100000,
-                                )
-                                key = base64.urlsafe_b64encode(kdf.derive(password.encode()))
-                                f = Fernet(key)
-                                
-                                # Encrypt new token
-                                encrypted_token = f.encrypt(new_token.encode()).decode()
-                                
-                                # Update config
-                                existing_config['github']['token'] = encrypted_token
-                                
-                                with open(profile_path, 'w') as f:
-                                    yaml.dump(existing_config, f, default_flow_style=False)
-                                
-                                if os.name != 'nt':
-                                    os.chmod(profile_path, 0o600)
-                                
-                                print_success("Token updated successfully!")
-                                print_info("Restarting PyGitUp...")
-                                os.execl(sys.executable, sys.executable, *sys.argv)
-                                
-                        except Exception as e:
-                            print_error(f"Failed to update token: {e}")
+                        from .utils.token_manager import force_update_token
+                        updated, message = force_update_token(new_token, github_username)
+                        if updated:
+                            print_success(message)
+                            print_info("Restarting PyGitUp...")
+                            os.execl(sys.executable, sys.executable, *sys.argv)
+                        else:
+                            print_error(message)
                     else:
                         print_error("No token provided.")
                 elif acc_choice == '4':
@@ -531,7 +492,8 @@ def main():
                         ai_choice = input("\n🤖 Use AI to enhance findings? (y/n): ").strip().lower()
                         use_ai = ai_choice in ['y', 'yes']
                 
-                findings = run_comprehensive_security_scan(".", use_ai=use_ai, config=config)
+                scan_path = getattr(args, "path", None) or "."
+                findings = run_comprehensive_security_scan(scan_path, use_ai=use_ai, config=config)
                 
                 if findings:
                     report = get_security_report(findings)
@@ -685,7 +647,11 @@ def main():
             if not is_interactive:
                 break
             input("\n⌨️  Press Enter to return to the menu...")
-            os.system('cls' if os.name == 'nt' else 'clear')
+            import subprocess as _sp
+            try:
+                _sp.run(["cls"] if os.name == 'nt' else ["clear"], check=False)
+            except Exception:
+                pass
             show_banner()
 
     except KeyboardInterrupt:

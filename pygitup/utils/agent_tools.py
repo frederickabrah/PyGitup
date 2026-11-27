@@ -1,9 +1,10 @@
 import os
+import re
 import subprocess
 import json
 import glob
 import concurrent.futures
-from .ui import print_info, print_success, print_error
+from .ui import print_info, print_success, print_error, print_warning
 from ..github.api import (
     create_repo, get_repo_info, create_issue, get_issues, 
     update_file, get_file_info, github_request, delete_repo_api,
@@ -98,8 +99,9 @@ def create_git_checkpoint(message):
         result = subprocess.run(["git", "stash", "push", "--include-untracked", "-m", stash_msg],
                        capture_output=True, text=True, check=True)
         
-        # Verify checkpoint was created
-        if "No local changes to save" in result.stderr:
+        # Verify checkpoint was created. Git writes this notice to stdout.
+        combined_output = f"{result.stdout}\n{result.stderr}"
+        if "No local changes to save" in combined_output:
             print_warning("No changes to checkpoint")
             return None
         
@@ -191,20 +193,138 @@ def list_files_tool(directory="."):
 
 import shlex
 
+_ALLOWED_GIT_SUBCOMMANDS = {"status", "log", "diff", "show", "rev-parse", "grep"}
+_ALLOWED_SHELL_CMDS = {
+    "git": _ALLOWED_GIT_SUBCOMMANDS,
+    "pytest": set(),
+    "pip": {"list", "show", "check"},
+    "python": set(),
+    "python3": set(),
+    "ls": set(),
+    "echo": set(),
+}
+
+_BLOCKED_GIT_OPTIONS = {
+    "--upload-pack", "--receive-pack", "--open-files-in-pager", "--exec",
+    "-c", "--config", "--force", "-f", "--hard", "--delete", "-D", "-d",
+    "--move", "--output", "--no-index", "--ext-diff", "--textconv",
+    "--paginate",
+}
+
+_PYTEST_SAFE_FLAGS = {
+    "-q", "--quiet", "-v", "--verbose", "-x", "--exitfirst",
+    "--disable-warnings", "--no-header", "--tb=short", "--tb=long",
+    "--tb=line", "--tb=no", "--collect-only",
+}
+
+
+def _contains_path_escape(value):
+    """Reject absolute, home-relative, and parent-traversal path arguments."""
+    if not isinstance(value, str):
+        return True
+    if "\x00" in value or "\n" in value or "\r" in value:
+        return True
+    if os.path.isabs(value) or value.startswith("~"):
+        return True
+    return ".." in re.split(r"[\\/]+", value)
+
+
+def _pytest_args_allowed(extra):
+    for arg in extra:
+        if arg.startswith("-"):
+            if arg in _PYTEST_SAFE_FLAGS:
+                continue
+            if arg.startswith(("--maxfail=", "-k", "-m", "--durations=")):
+                continue
+            return False
+        if _contains_path_escape(arg):
+            return False
+    return True
+
+
+def _is_shell_allowed(args):
+    if not args:
+        return False, "Empty command."
+    base = os.path.basename(args[0])
+    if base not in _ALLOWED_SHELL_CMDS:
+        return False, f"Command '{base}' not in allowlist. Allowed: git, pytest, pip list/show, python --version, ls."
+
+    if base == "git":
+        if len(args) < 2 or args[1] not in _ALLOWED_GIT_SUBCOMMANDS:
+            return False, "Only read-only git subcommands allowed (status/log/diff/show/rev-parse/grep)."
+        for arg in args[2:]:
+            if arg in _BLOCKED_GIT_OPTIONS or arg.startswith(("--exec=", "--output=")):
+                return False, f"Dangerous git option blocked: {arg}"
+            if _contains_path_escape(arg) and not arg.startswith("-") and arg not in (".",):
+                return False, f"Path outside workspace blocked: {arg}"
+
+    elif base == "pip":
+        if len(args) < 2 or args[1] not in _ALLOWED_SHELL_CMDS["pip"]:
+            return False, "Only 'pip list/show/check' allowed."
+        if any(_contains_path_escape(arg) for arg in args[2:] if not arg.startswith("-")):
+            return False, "Path outside workspace blocked."
+
+    elif base in ("python", "python3"):
+        if args[1:] == ["--version"]:
+            pass
+        elif len(args) >= 3 and args[1] == "-m" and args[2] == "pytest" and _pytest_args_allowed(args[3:]):
+            pass
+        else:
+            return False, "Python execution blocked except --version / -m pytest."
+
+    elif base == "pytest":
+        if not _pytest_args_allowed(args[1:]):
+            return False, "Unsafe pytest arguments blocked."
+
+    elif base in ("ls", "echo"):
+        if any(_contains_path_escape(arg) for arg in args[1:] if not arg.startswith("-")):
+            return False, "Path outside workspace blocked."
+
+    # Block shell metachars even though shell=False (defense in depth for AI input).
+    joined = " ".join(args)
+    if any(c in joined for c in [";", "&&", "||", "`", "$(", "${", "|", ">", "<"]):
+        return False, "Shell metacharacters blocked."
+    return True, ""
+
+
+def _shell_env():
+    """Remove ambient credentials before running repository code."""
+    env = os.environ.copy()
+    for name in (
+        "GITHUB_TOKEN", "GH_TOKEN", "GEMINI_API_KEY", "OPENAI_API_KEY",
+        "ANTHROPIC_API_KEY", "PYGITUP_PASSWORD",
+    ):
+        env.pop(name, None)
+    env["PYTEST_DISABLE_PLUGIN_AUTOLOAD"] = "1"
+    env["PYTHONDONTWRITEBYTECODE"] = "1"
+    return env
+
+
 def run_shell_tool(command, is_background=False):
-    """Executes a shell command safely with background support."""
+    """Executes a shell command safely with background support (allowlist only)."""
     try:
-        args = shlex.split(command)
-        forbidden = ['rm', 'mv', 'mkfs', 'dd', 'sudo']
-        if args[0] in forbidden:
-            return {"error": f"Command '{args[0]}' is restricted."}
-            
+        try:
+            args = shlex.split(command)
+        except Exception:
+            return {"error": "Invalid command syntax."}
+        if not args:
+            return {"error": "Empty command."}
+        allowed, reason = _is_shell_allowed(args)
+        if not allowed:
+            return {"error": f"Blocked: {reason}"}
+
         if is_background:
             # Run in background and return PID
-            process = subprocess.Popen(args, shell=False, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+            process = subprocess.Popen(
+                args, shell=False, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                text=True, env=_shell_env(), start_new_session=True,
+            )
             return {"status": "started", "pid": process.pid, "message": "Command running in background."}
-        
-        result = subprocess.run(args, shell=False, capture_output=True, text=True, timeout=60)
+
+        result = subprocess.run(
+            args, shell=False, capture_output=True, text=True, timeout=60,
+            env=_shell_env(), start_new_session=True,
+        )
         
         stdout = result.stdout
         stderr = result.stderr
@@ -222,8 +342,12 @@ def run_shell_tool(command, is_background=False):
 
 # --- GITHUB TOOLS ---
 
-def github_repo_tool(action, name, description="", private=True):
+def github_repo_tool(action, name, description="", private=True, confirmed=False):
     """Manages GitHub repositories (create, delete, info)."""
+    if action in ("create", "delete") and not confirmed:
+        return {"error": "Repository creation/deletion requires explicit user confirmation."}
+    if not name or not re.fullmatch(r"[A-Za-z0-9._-]{1,100}", name):
+        return {"error": "Invalid repository name."}
     config = load_config()
     user = get_github_username(config)
     token = get_github_token(config)
@@ -238,8 +362,10 @@ def github_repo_tool(action, name, description="", private=True):
         return {"status": resp.status_code, "data": resp.json() if resp.status_code == 200 else resp.text}
     return {"error": "Invalid action"}
 
-def github_issue_tool(action, repo, title="", body="", number=None, state="open"):
+def github_issue_tool(action, repo, title="", body="", number=None, state="open", confirmed=False):
     """Manages GitHub issues (list, create, comment, close)."""
+    if action in ("create", "comment", "close") and not confirmed:
+        return {"error": "Issue changes require explicit user confirmation."}
     config = load_config()
     user = get_github_username(config)
     token = get_github_token(config)
@@ -259,13 +385,15 @@ def github_issue_tool(action, repo, title="", body="", number=None, state="open"
         return {"status": resp.status_code}
     return {"error": "Invalid action"}
 
-def github_social_tool(action, target):
+def github_social_tool(action, target, confirmed=False):
     """Handles social automation (starring, following)."""
+    if not confirmed:
+        return {"error": "Social actions require explicit user confirmation."}
     config = load_config()
     token = get_github_token(config)
     if action == "star":
         if "/" in target:
-            owner, repo = target.split("/")
+            owner, repo = target.split("/", 1)
             resp = star_repo(owner, repo, token)
             return {"status": resp.status_code}
         return {"error": "Target must be owner/repo"}
@@ -281,9 +409,13 @@ def ask_user_tool(question):
 
 def search_code_tool(query, path="."):
     """Recursively searches for a string using git grep (optimized) or manual fallback."""
+    if not query or len(query) > 500 or "\x00" in query or "\n" in query:
+        return {"error": "Invalid query."}
+    if not is_safe_path(path):
+        return {"error": "Security Violation: Access denied."}
     # Try git grep first (faster, respects .gitignore)
     try:
-        cmd = ["git", "grep", "-n", "--ignore-case", query]
+        cmd = ["git", "grep", "-n", "--ignore-case", "--", query, "--", "."]
         result = subprocess.run(cmd, capture_output=True, text=True, timeout=15)
         if result.returncode == 0:
             return {"matches": result.stdout.splitlines()[:50], "method": "git_grep"}
@@ -310,13 +442,39 @@ def search_code_tool(query, path="."):
         return {"error": str(e)}
 
 def git_manager_tool(action, params=""):
-    """Handles complex Git operations."""
+    """Handles read-only Git inspection operations only."""
+    _allowed = {"status", "branch", "log", "diff", "stash", "show", "rev-parse", "grep"}
+    if action not in _allowed:
+        return {"error": f"Git action '{action}' blocked. Allowed: {sorted(_allowed)}"}
     cmd = ["git", action]
     if params:
-        cmd += shlex.split(params)
+        try:
+            extra = shlex.split(params)
+        except Exception:
+            return {"error": "Invalid params."}
+
+        if action == "stash":
+            # Only inspection is allowed; drop/pop/apply/clear mutate state.
+            if not extra or extra[0] not in ("list", "show"):
+                return {"error": "Only 'git stash list' and 'git stash show' are allowed."}
+        if action == "branch":
+            allowed_branch_flags = {"-a", "--all", "-r", "--remotes", "-v", "--verbose", "--list", "--show-current"}
+            for arg in extra:
+                if arg.startswith("-") and arg not in allowed_branch_flags:
+                    return {"error": f"Branch mutation flag blocked: {arg}"}
+                if not arg.startswith("-") and _contains_path_escape(arg):
+                    return {"error": f"Path outside workspace blocked: {arg}"}
+
+        blocked = ("--upload-pack", "--receive-pack", "--open-files-in-pager", "--exec", "-c", "--config")
+        for arg in extra:
+            if any(b in arg for b in blocked) or arg in _BLOCKED_GIT_OPTIONS:
+                return {"error": f"Blocked git option: {arg}"}
+            if not arg.startswith("-") and _contains_path_escape(arg) and arg != ".":
+                return {"error": f"Path outside workspace blocked: {arg}"}
+        cmd += extra
     try:
         result = subprocess.run(cmd, capture_output=True, text=True, timeout=30)
-        return {"stdout": result.stdout, "stderr": result.stderr, "exit_code": result.returncode}
+        return {"stdout": result.stdout[:10000], "stderr": result.stderr[:10000], "exit_code": result.returncode}
     except Exception as e:
         return {"error": str(e)}
 
@@ -366,6 +524,8 @@ def patch_file_tool(path, search_text, replace_text):
 def get_code_summary_tool(path="."):
     """Uses AST to map all classes and functions."""
     import ast
+    if not is_safe_path(path):
+        return {"error": "Security Violation: Access denied."}
     summary = []
     try:
         for root, _, files in os.walk(path):
@@ -390,12 +550,24 @@ def persistence_tool(action, key, value=None, scope="session"):
     Scopes: 'session' (ephemeral), 'fact' (long-term memory).
     """
     import time
+    import re
+    if not re.match(r'^[a-zA-Z0-9_.-]{1,64}$', key or ""):
+        return {"error": "Invalid key."}
+    if scope not in ("session", "fact"):
+        return {"error": "Invalid scope."}
+    if action == "set" and value is not None and len(str(value)) > 10000:
+        return {"error": "Value too large."}
+    # Block secret-like keys from long-term fact storage
+    if action == "set" and scope == "fact":
+        lowk = key.lower()
+        if any(s in lowk for s in ("token", "secret", "password", "api_key", "apikey", "auth")):
+            return {"error": "Refusing to persist potential secret in facts."}
     config_dir = os.path.join(os.path.expanduser("~"), ".pygitup_config")
     os.makedirs(config_dir, exist_ok=True)
-    
+
     state_file = os.path.join(config_dir, "agent_memory.json")
     memory = {"session": {}, "facts": {}, "last_updated": time.time()}
-    
+
     if os.path.exists(state_file):
         try:
             with open(state_file, 'r') as f:
@@ -409,6 +581,11 @@ def persistence_tool(action, key, value=None, scope="session"):
         memory["last_updated"] = time.time()
         with open(state_file, 'w') as f:
             json.dump(memory, f, indent=4)
+        try:
+            if os.name != 'nt':
+                os.chmod(state_file, 0o600)
+        except Exception:
+            pass
         return {"status": "memory_updated", "scope": scope, "key": key}
     elif action == "get":
         return {"key": key, "value": target.get(key, "Not found"), "scope": scope}
@@ -445,12 +622,50 @@ def repo_audit_tool():
     except Exception as e:
         return {"error": str(e)}
 
-def fetch_web_content_tool(url):
-    """Fetches and cleans text content from a URL."""
+def _is_url_allowed(url):
+    """SSRF guard: https only, no private/metadata hosts."""
     try:
+        from urllib.parse import urlparse
+        import ipaddress
+        import socket
+        p = urlparse(url)
+        if p.scheme != "https":
+            return False, "Only https:// allowed."
+        host = (p.hostname or "").lower()
+        if not host or host in ("localhost",) or host.endswith(".local"):
+            return False, "Local hosts blocked."
+        if host in ("169.254.169.254", "metadata.google.internal"):
+            return False, "Cloud metadata blocked."
+        # Block userinfo (user:pass@host)
+        if p.username or p.password:
+            return False, "Userinfo in URL blocked."
+        # Resolve and block private ranges
+        try:
+            ip_str = socket.gethostbyname(host)
+            ip = ipaddress.ip_address(ip_str)
+            if ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_multicast or ip.is_reserved:
+                return False, "Private/reserved IP blocked."
+        except Exception:
+            return False, "DNS resolution failed."
+        if len(url) > 2048:
+            return False, "URL too long."
+        return True, ""
+    except Exception as e:
+        return False, str(e)
+
+def fetch_web_content_tool(url, confirmed=False):
+    """Fetches and cleans text content from a URL (SSRF-guarded)."""
+    if not confirmed:
+        return {"error": "Web fetches require explicit user confirmation."}
+    try:
+        ok, reason = _is_url_allowed(url)
+        if not ok:
+            return {"error": f"URL blocked: {reason}"}
         import requests
         from bs4 import BeautifulSoup
-        resp = requests.get(url, timeout=15)
+        resp = requests.get(url, timeout=15, verify=True, allow_redirects=False)
+        if resp.status_code in (301, 302, 303, 307, 308):
+            return {"error": "Redirects blocked for safety."}
         soup = BeautifulSoup(resp.text, 'html.parser')
         for s in soup(["script", "style"]): s.extract()
         return {"url": url, "content": soup.get_text(separator=' ', strip=True)[:10000]}
@@ -684,8 +899,12 @@ AGENT_TOOLS_SPEC = [
     }
 ]
 
-def execute_agent_tool(name, arguments):
-    """Dispatcher for tool execution."""
+def execute_agent_tool(name, arguments, confirmed=False):
+    """Dispatcher for tool execution.
+
+    ``confirmed`` must only be True after an explicit user approval in the UI.
+    Destructive GitHub and network operations refuse to run without it.
+    """
     if name == "read_file":
         return read_file_tool(arguments.get("path"))
     elif name == "read_many_files":
@@ -693,7 +912,7 @@ def execute_agent_tool(name, arguments):
     elif name == "read_file_range":
         return read_file_range_tool(arguments.get("path"), arguments.get("start_line"), arguments.get("end_line"))
     elif name == "fetch_web_content":
-        return fetch_web_content_tool(arguments.get("url"))
+        return fetch_web_content_tool(arguments.get("url"), confirmed=confirmed)
     elif name == "get_environment_info":
         return get_environment_info_tool()
     elif name == "repo_audit":
@@ -717,10 +936,10 @@ def execute_agent_tool(name, arguments):
     elif name == "git_manager":
         return git_manager_tool(arguments.get("action"), arguments.get("params", ""))
     elif name == "github_repo":
-        return github_repo_tool(arguments.get("action"), arguments.get("name"), arguments.get("description", ""), arguments.get("private", True))
+        return github_repo_tool(arguments.get("action"), arguments.get("name"), arguments.get("description", ""), arguments.get("private", True), confirmed=confirmed)
     elif name == "github_issue":
-        return github_issue_tool(arguments.get("action"), arguments.get("repo"), arguments.get("title", ""), arguments.get("body", ""), arguments.get("number"), arguments.get("state", "open"))
+        return github_issue_tool(arguments.get("action"), arguments.get("repo"), arguments.get("title", ""), arguments.get("body", ""), arguments.get("number"), arguments.get("state", "open"), confirmed=confirmed)
     elif name == "github_social":
-        return github_social_tool(arguments.get("action"), arguments.get("target"))
+        return github_social_tool(arguments.get("action"), arguments.get("target"), confirmed=confirmed)
     else:
         return {"error": f"Tool '{name}' not found."}

@@ -3,9 +3,12 @@ import os
 import subprocess
 import sys
 import base64
+import shutil
+import tempfile
 from tqdm import tqdm
 
 from ..github.api import update_file, get_file_info, create_repo, get_repo_info, get_user_repos
+from ..utils.git_auth import run_git_with_token, set_clean_remote
 from ..utils.security import scan_directory_for_sensitive_files, audit_files_and_prompt, check_is_sensitive
 from ..utils.validation import validate_repo_name, validate_file_path, sanitize_input, normalize_repo_path, validate_git_url
 from ..utils.ui import print_header, print_info, print_success, print_error, print_warning
@@ -79,22 +82,19 @@ def get_project_directory_input(config, args=None, github_username=None, github_
         else:
             is_private = default_private
 
-    return project_path, repo_name, repo_description, is_private
-
-    # Check for common large folders that shouldn't be uploaded
+    # Check for common large folders that shouldn't be uploaded.
     if os.path.isdir(project_path):
         large_folders = []
         for folder in ['node_modules', 'venv', '.venv', 'env', '__pycache__', 'build', 'dist', '.git']:
             if os.path.isdir(os.path.join(project_path, folder)):
                 large_folders.append(folder)
-        
+
         if large_folders:
             print_warning(f"⚠️  Found common folders that shouldn't be uploaded: {', '.join(large_folders)}")
             print_info("Consider adding these to .gitignore before uploading:")
             for folder in large_folders:
                 print(f"  - {folder}/")
-            
-            # Calculate total size
+
             total_size = 0
             for folder in large_folders:
                 folder_path = os.path.join(project_path, folder)
@@ -102,11 +102,11 @@ def get_project_directory_input(config, args=None, github_username=None, github_
                     for f in filenames:
                         fp = os.path.join(dirpath, f)
                         total_size += os.path.getsize(fp)
-            
+
             size_str = f"{total_size / (1024*1024):.1f} MB" if total_size > 1024*1024 else f"{total_size / 1024:.1f} KB"
             print_info(f"Total size of excluded folders: {size_str}")
             print_info(f"Estimated upload time without these: {estimate_file_operation_time(total_size, 'upload')}")
-            
+
             choice = input("\nProceed anyway? (y/n): ").strip().lower()
             if choice != 'y':
                 print_info("Operation cancelled. Please add these to .gitignore and try again.")
@@ -156,44 +156,45 @@ def create_or_get_github_repository(repo_name, repo_description, is_private, git
         return False, f"Error creating repository: {response.status_code} - {response.text}"
 
 def push_to_github(repo_name, github_username, github_token):
+    """Push the current branch to GitHub without leaking or overwriting history.
+
+    The remote is stored as a credential-free URL and the token is supplied via
+    ``GIT_ASKPASS``. A non-fast-forward push fails safely instead of silently
+    force-overwriting remote commits.
     """
-    Force pushes to GitHub using a temporary authenticated session.
-    Keeps tokens out of .git/config to prevent credential exposure.
-    """
-    # Clean URLs for permanent storage
+    is_valid_repo, repo_err = validate_repo_name(repo_name)
+    if not is_valid_repo:
+        return False, f"Invalid repository name: {repo_err}"
+
     safe_remote_url = f"https://github.com/{github_username}/{repo_name}.git"
-    # Authenticated URL for the single push operation
-    auth_remote_url = f"https://{github_token}@github.com/{github_username}/{repo_name}.git"
-    
+
     try:
-        # 1. Setup / Update clean remote
-        result = subprocess.run(["git", "remote"], capture_output=True, text=True)
-        if "origin" in result.stdout.splitlines():
-            subprocess.run(["git", "remote", "set-url", "origin", safe_remote_url], check=True)
-        else:
-            subprocess.run(["git", "remote", "add", "origin", safe_remote_url], check=True)
+        # 1. Keep a credential-free remote in .git/config.
+        set_clean_remote(safe_remote_url)
 
-        # 2. Ensure we are on 'main'
-        subprocess.run(["git", "branch", "-M", "main"], check=True)
+        # 2. Ensure we are on 'main'.
+        subprocess.run(["git", "branch", "-M", "main"], check=True, capture_output=True)
 
-        # 3. Perform push using the authenticated URL (not saved to config)
+        # 3. Push with the token supplied out-of-band. No --force.
         print_info("Pushing to GitHub (Authenticated Session)...")
         print_info("Press Ctrl+C to cancel")
-        
-        # We use the auth_remote_url directly in the push command
-        push_result = subprocess.run(["git", "push", "-u", "--force", auth_remote_url, "main"], check=True, capture_output=True)
+        run_git_with_token(["git", "push", "-u", "origin", "main"], github_token)
 
         print_success("Pushed to GitHub successfully.")
         return True, "Pushed to GitHub successfully."
     except subprocess.CalledProcessError as e:
-        error_msg = e.stderr.strip() if e.stderr else str(e)
-        if "Authentication failed" in error_msg:
+        error_msg = (e.stderr or e.stdout or str(e)).strip()
+        lowered = error_msg.lower()
+        if "authentication failed" in lowered or "invalid username or password" in lowered:
             print_error("Authentication failed. Please check your GitHub token.")
             print_info("Run Option 14 to reconfigure your credentials.")
-        elif "remote: Repository not found" in error_msg:
-            print_error("Repository not found. Please check the repository name.")
-        elif "Could not resolve host" in error_msg:
+        elif "repository not found" in lowered:
+            print_error("Repository not found. Please check the repository name and token scopes.")
+        elif "could not resolve host" in lowered:
             print_error("Network error. Please check your internet connection.")
+        elif "non-fast-forward" in lowered or "rejected" in lowered or "fetch first" in lowered:
+            print_error("Remote history has diverged. Refusing to overwrite it.")
+            print_info("Pull or merge the remote changes, then retry. PyGitUp does not force-push.")
         else:
             print_error(f"Push failed: {error_msg}")
         return False, f"Push failed: {error_msg}"
@@ -616,10 +617,6 @@ def update_multiple_repos(github_username, github_token, config, args=None):
     
     print_info(f"\nMulti-repo update complete: {success_count}/{len(repo_names)} successful.")
 
-import math
-import shutil
-import tempfile
-
 def migrate_repository(github_username, github_token, config, args=None):
     """Mirror a repository from any source to GitHub with full history."""
     print_header("Repository Migration Tool")
@@ -636,7 +633,7 @@ def migrate_repository(github_username, github_token, config, args=None):
     # Verify source repository is accessible BEFORE proceeding
     print_info("Verifying source repository accessibility...")
     try:
-        result = subprocess.run(["git", "ls-remote", src_url], capture_output=True, text=True, timeout=30)
+        result = subprocess.run(["git", "ls-remote", "--", src_url], capture_output=True, text=True, timeout=30)
         if result.returncode != 0:
             print_error(f"Cannot access source repository: {result.stderr.strip()}")
             print_info("Check URL and credentials")
@@ -666,26 +663,23 @@ def migrate_repository(github_username, github_token, config, args=None):
     # Ensure dest exists
     create_or_get_github_repository(dest_name, f"Mirrored from {src_url}", is_private, github_username, github_token)
 
-    # Authenticated URL for the single push operation
-    auth_dest_url = f"https://{github_token}@github.com/{github_username}/{dest_name}.git"
+    dest_url = f"https://github.com/{github_username}/{dest_name}.git"
 
     # Use a temporary directory for the mirror operation
-    temp_dir = tempfile.mkdtemp()
+    temp_dir = tempfile.mkdtemp(prefix="pygitup_migrate_")
+    current_dir = os.getcwd()
     try:
         print_info("Performing mirror clone (this may take time for large repos)...")
         print_info("Press Ctrl+C at any time to cancel")
-        
-        # Direct arguments to avoid shell=True risk
-        clone_result = subprocess.run(["git", "clone", "--mirror", src_url, temp_dir], check=True, capture_output=True)
-        
-        # Change to the temporary directory
-        current_dir = os.getcwd()
+
+        # -- separator prevents option injection (CVE-2017-1000117)
+        subprocess.run(["git", "clone", "--mirror", "--", src_url, temp_dir], check=True, capture_output=True)
+
         os.chdir(temp_dir)
 
         print_info("Pushing mirror to GitHub (Authenticated Session)...")
-        push_result = subprocess.run(["git", "push", "--mirror", auth_dest_url], check=True, capture_output=True)
+        run_git_with_token(["git", "push", "--mirror", "--", dest_url], github_token)
 
-        os.chdir(current_dir)
         print_success(f"\nMigration Successful! 🚀")
         print_info(f"View it at: https://github.com/{github_username}/{dest_name}")
     except subprocess.CalledProcessError as e:
@@ -693,7 +687,7 @@ def migrate_repository(github_username, github_token, config, args=None):
     except KeyboardInterrupt:
         print_info("\n⚠️  Migration cancelled by user. Cleaning up...")
     finally:
-        # Cleanup
+        os.chdir(current_dir)
         shutil.rmtree(temp_dir, ignore_errors=True)
 
 def manage_bulk_repositories(github_token):

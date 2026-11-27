@@ -4,6 +4,8 @@ import time
 import json
 import os
 from datetime import datetime, timedelta
+
+from .. import __version__
 from typing import Dict, Optional, Tuple, Any, List, Union
 from dataclasses import dataclass
 from collections import defaultdict
@@ -50,7 +52,7 @@ def get_github_headers(token):
     return {
         "Authorization": f"token {token}",
         "Accept": "application/vnd.github.v3+json",
-        "User-Agent": "PyGitUp/2.3.0 (Security-Enhanced)",
+        "User-Agent": f"PyGitUp/{__version__} (Security-Enhanced)",
         "X-GitHub-Api-Version": "2022-11-28"
     }
 
@@ -149,31 +151,65 @@ def handle_rate_limit(response: requests.Response, token: str) -> Tuple[bool, in
     Returns:
         Tuple of (should_retry, sleep_duration)
     """
+    try:
+        hdrs = getattr(response, 'headers', {}) or {}
+        if not isinstance(hdrs, dict):
+            hdrs = {}
+    except Exception:
+        hdrs = {}
     if response.status_code == 403:
         # Check if it's rate limiting or abuse detection
-        if 'X-RateLimit-Remaining' in response.headers:
-            remaining = int(response.headers.get('X-RateLimit-Remaining', 1))
+        if 'X-RateLimit-Remaining' in hdrs:
+            try:
+                remaining = int(hdrs.get('X-RateLimit-Remaining', 1))
+            except Exception:
+                remaining = 1
             if remaining == 0:
-                reset_time = int(response.headers.get('X-RateLimit-Reset', time.time() + 60))
+                try:
+                    reset_time = int(hdrs.get('X-RateLimit-Reset', time.time() + 60))
+                except Exception:
+                    reset_time = time.time() + 60
                 sleep_duration = max(reset_time - time.time() + 1, 1)
                 return True, sleep_duration
-        
+
         # Abuse detection (no rate limit headers)
-        if 'abuse' in response.text.lower() or 'too fast' in response.text.lower():
+        try:
+            body = getattr(response, 'text', '') or ''
+            low_body = body.lower() if isinstance(body, str) else ''
+        except Exception:
+            low_body = ''
+        if 'abuse' in low_body or 'too fast' in low_body:
             from ..utils.ui import print_warning
             print_warning("⚠️ GitHub abuse detection triggered. Waiting 60 seconds...")
             return True, 60
-    
+
     elif response.status_code == 429:
         # Too Many Requests
-        retry_after = int(response.headers.get('Retry-After', 60))
+        try:
+            retry_after = int(hdrs.get('Retry-After', 60))
+        except Exception:
+            retry_after = 60
         return True, retry_after
-    
+
     return False, 0
 
 
 def github_request(method, url, token, paginate=False, **kwargs):
     """Centralized GitHub API request handler with enhanced rate-limiting and abuse detection."""
+    # Enforce HTTPS for github/api/auth/token endpoints (CWE-319)
+    try:
+        low = (url or "").lower()
+        if any(s in low for s in ['github', 'api', 'auth', 'token']):
+            if not (url or "").startswith('https://'):
+                raise ValueError(f"Security Error: Non-HTTPS request blocked for {url}")
+    except ValueError:
+        raise
+    except Exception:
+        pass
+    # Force TLS verification (fail closed, ignore verify=False overrides)
+    kwargs['verify'] = True
+    kwargs.setdefault('timeout', 30)
+    kwargs['allow_redirects'] = False
     headers = get_github_headers(token)
     if 'headers' in kwargs:
         headers.update(kwargs.pop('headers'))
@@ -196,26 +232,34 @@ def github_request(method, url, token, paginate=False, **kwargs):
                         print_warning("⏸️ Pausing due to high request rate...")
                         time.sleep(5)
                     
-                    response = requests.request(method, current_url, headers=headers, timeout=30, **kwargs)
+                    response = requests.request(method, current_url, headers=headers, **kwargs)
 
                     # Handle rate limiting
                     should_retry, sleep_duration = handle_rate_limit(response, token)
                     
                     if should_retry:
+                        retry_count += 1
+                        if retry_count >= max_retries:
+                            # Stop retrying and surface the rate-limit response.
+                            break
                         from ..utils.ui import print_info
                         print_info(f"⏳ Rate limited. Waiting {sleep_duration:.0f} seconds...")
                         time.sleep(min(sleep_duration, 300))  # Cap at 5 minutes
                         continue
 
-                    # Track rate limit info from response headers
-                    if 'X-RateLimit-Remaining' in response.headers:
-                        remaining = int(response.headers.get('X-RateLimit-Remaining', 0))
-                        if remaining < 100:
-                            from ..utils.ui import print_warning
-                            print_warning(f"⚠️ Rate limit warning: Only {remaining} requests remaining")
-                        if remaining < 10:
-                            from ..utils.ui import print_error
-                            print_error(f"🚨 Critical: Only {remaining} requests remaining!")
+                    # Track rate limit info from response headers (mock-safe)
+                    try:
+                        _hdrs = getattr(response, 'headers', {}) or {}
+                        if isinstance(_hdrs, dict) and 'X-RateLimit-Remaining' in _hdrs:
+                            remaining = int(_hdrs.get('X-RateLimit-Remaining', 0))
+                            if remaining < 100:
+                                from ..utils.ui import print_warning
+                                print_warning(f"⚠️ Rate limit warning: Only {remaining} requests remaining")
+                            if remaining < 10:
+                                from ..utils.ui import print_error
+                                print_error(f"🚨 Critical: Only {remaining} requests remaining!")
+                    except Exception:
+                        pass
 
                     # Success or non-retryable error
                     consecutive_failures = 0

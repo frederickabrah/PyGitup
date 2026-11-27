@@ -99,12 +99,14 @@ class TestPygitup(unittest.TestCase):
         # Call the function
         response = get_repo_info("testuser", "test-repo", "test_token")
 
-        # Assert that requests.request was called correctly (with timeout=15)
+        # Assert secure defaults (verify, timeout=30, no redirects, hardened headers)
         mock_request.assert_called_once_with(
             "GET",
             "https://api.github.com/repos/testuser/test-repo",
-            headers={"Authorization": "token test_token", "Accept": "application/vnd.github.v3+json"},
-            timeout=15
+            headers={"Authorization": "token test_token", "Accept": "application/vnd.github.v3+json", "User-Agent": "PyGitUp/2.4.7 (Security-Enhanced)", "X-GitHub-Api-Version": "2022-11-28"},
+            timeout=30,
+            verify=True,
+            allow_redirects=False,
         )
 
         # Assert that the function returns the mock response
@@ -125,8 +127,10 @@ class TestPygitup(unittest.TestCase):
         mock_request.assert_called_once_with(
             "POST",
             "https://api.github.com/user/repos",
-            headers={"Authorization": "token test_token", "Accept": "application/vnd.github.v3+json"},
-            timeout=15,
+            headers={"Authorization": "token test_token", "Accept": "application/vnd.github.v3+json", "User-Agent": "PyGitUp/2.4.7 (Security-Enhanced)", "X-GitHub-Api-Version": "2022-11-28"},
+            timeout=30,
+            verify=True,
+            allow_redirects=False,
             json={"name": "test-repo", "description": "A test repo", "private": True}
         )
 
@@ -150,8 +154,10 @@ class TestPygitup(unittest.TestCase):
         mock_request.assert_called_once_with(
             "PUT",
             "https://api.github.com/repos/testuser/test-repo/contents/hello.txt",
-            headers={"Authorization": "token test_token", "Accept": "application/vnd.github.v3+json"},
-            timeout=15,
+            headers={"Authorization": "token test_token", "Accept": "application/vnd.github.v3+json", "User-Agent": "PyGitUp/2.4.7 (Security-Enhanced)", "X-GitHub-Api-Version": "2022-11-28"},
+            timeout=30,
+            verify=True,
+            allow_redirects=False,
             json={"message": "Update hello.txt", "content": encoded_content, "sha": "abcde"}
         )
 

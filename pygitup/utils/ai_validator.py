@@ -5,6 +5,7 @@ Centralized AI API key validation and error handling for all AI features.
 """
 
 import os
+import re
 from typing import Optional, Tuple
 from .ui import print_error, print_info, print_warning, print_success, console, Panel
 
@@ -227,6 +228,19 @@ def get_hybrid_analysis(use_ai: bool = False, ai_provider: str = 'gemini',
 # AI-Enhanced Security Analysis Functions
 # =============================================================================
 
+_AI_SECRET_PATTERN = re.compile(
+    r"(?:ghp_|github_pat_|gho_|ghu_|ghs_|ghr_|sk_live_|rk_live_|AIza)"
+    r"[A-Za-z0-9_\-]{12,}"
+)
+
+
+def _redact_for_ai(value: str) -> str:
+    """Defense in depth: never send a credential-shaped value to an AI provider."""
+    if not value:
+        return ""
+    return _AI_SECRET_PATTERN.sub("[REDACTED]", str(value))
+
+
 def analyze_with_ai(finding: dict, api_key: str, provider: str = 'gemini') -> Optional[dict]:
     """
     Use AI to analyze and enhance a security finding.
@@ -254,7 +268,7 @@ Security Finding:
 - Type: {finding.get('type', 'Unknown')}
 - File: {finding.get('file', 'Unknown')}:{finding.get('line', 0)}
 - Description: {finding.get('description', '')}
-- Code: {finding.get('code', '')}
+- Code: {_redact_for_ai(finding.get('code', ''))}
 
 Provide your analysis in JSON format with keys:
 - is_true_positive (boolean)

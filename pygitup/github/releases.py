@@ -79,12 +79,14 @@ def get_release_input(config, args, github_username, github_token):
             print_info("🤖 AI is analyzing your project history...")
             resp = get_commit_history(github_username, repo_name, github_token)
             if resp.status_code == 200:
-                ai_key = config["github"].get("ai_api_key")
-                changelog = generate_ai_release_notes(ai_key, repo_name, resp.json())
-                if changelog:
+                changelog = generate_ai_release_notes(config, repo_name, resp.json())
+                if changelog and not changelog.startswith("Error:"):
                     confirm = input("AI notes generated. Edit them before publishing? (y/n): ").lower()
                     if confirm == 'y':
                         changelog = open_editor(changelog)
+                elif changelog:
+                    print_warning(f"AI release notes unavailable: {changelog}")
+                    changelog = None
             else:
                 print_error("Failed to fetch history for AI.")
                 

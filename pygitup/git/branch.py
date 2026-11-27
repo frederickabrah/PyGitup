@@ -1,6 +1,19 @@
+import re
 import subprocess
 import questionary
 from ..utils.ui import print_success, print_error, print_info, print_header
+
+
+def _validate_branch_name(name):
+    if not name or len(name) > 255:
+        return False
+    if name.startswith("-") or name.startswith("/") or ".." in name:
+        return False
+    if not re.match(r'^[a-zA-Z0-9._\-/]+$', name):
+        return False
+    if name.endswith("/") or name.endswith(".lock") or "@{" in name:
+        return False
+    return True
 
 def manage_branches(args):
     """Handle branch management operations with styled output."""
@@ -28,25 +41,25 @@ def manage_branches(args):
             print_info("Listing all local branches:")
             subprocess.run(["git", "branch"], check=True)
         elif action == "create":
-            if not branch_name:
-                print_error("Branch name is required.")
+            if not branch_name or not _validate_branch_name(branch_name):
+                print_error("Invalid branch name.")
                 return
             print_info(f"Creating new branch: {branch_name}")
-            subprocess.run(["git", "branch", branch_name], check=True)
+            subprocess.run(["git", "branch", "--", branch_name], check=True)
             print_success(f"Branch '{branch_name}' created.")
         elif action == "delete":
-            if not branch_name:
-                print_error("Branch name is required.")
+            if not branch_name or not _validate_branch_name(branch_name):
+                print_error("Invalid branch name.")
                 return
             print_info(f"Deleting branch: {branch_name}")
-            subprocess.run(["git", "branch", "-d", branch_name], check=True)
+            subprocess.run(["git", "branch", "-d", "--", branch_name], check=True)
             print_success(f"Branch '{branch_name}' deleted.")
         elif action == "switch":
-            if not branch_name:
-                print_error("Branch name is required.")
+            if not branch_name or not _validate_branch_name(branch_name):
+                print_error("Invalid branch name.")
                 return
             print_info(f"Switching to branch: {branch_name}")
-            subprocess.run(["git", "checkout", branch_name], check=True)
+            subprocess.run(["git", "checkout", "--", branch_name], check=True)
             print_success(f"Switched to branch '{branch_name}'.")
     except subprocess.CalledProcessError as e:
         print_error(f"Git command failed: {e}")

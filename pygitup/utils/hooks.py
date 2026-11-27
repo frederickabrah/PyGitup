@@ -57,8 +57,8 @@ def run_scan():
         return True
     except Exception as e:
         print(f"⚠️ PyGitUp: Hook execution error: {{e}}")
-        # On error, we allow the commit but warn the user
-        return True
+        # Security hooks must fail closed. A broken scanner is not a pass.
+        return False
 
 if __name__ == "__main__":
     if not run_scan():
@@ -86,7 +86,7 @@ def install_pre_commit_hook():
             try:
                 with open(hook_path, 'a') as f:
                     f.write("\n\n# Added by PyGitUp\n")
-                    f.write(f"{sys.executable} -m pygitup.main --mode security-scan --path .\n")
+                    f.write(f"{sys.executable} -m pygitup.main --mode security-scan --path . || exit 1\n")
                 print_success("PyGitUp scan appended to existing hook.")
                 return True
             except Exception as e:

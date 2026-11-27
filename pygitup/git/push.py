@@ -67,8 +67,12 @@ def smart_push(github_username, github_token, config, args=None):
             print_success("Pushed to GitHub.")
             return
 
+        import re
+        if not re.match(r'^[0-9a-fA-F]{4,40}~?$', squash_base):
+            print_error("Invalid squash base.")
+            return
         print_info(f"Resetting to {squash_base} and preparing to squash.")
-        subprocess.run(["git", "reset", "--soft", squash_base], check=True)
+        subprocess.run(["git", "reset", "--soft", "--", squash_base] if squash_base.startswith("-") else ["git", "reset", "--soft", squash_base], check=True)
 
         print_info("Creating new squashed commit.")
         subprocess.run(["git", "commit", "-m", new_commit_message], check=True)

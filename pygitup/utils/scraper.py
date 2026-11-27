@@ -32,11 +32,17 @@ def scrape_repo_info(url):
     print_info(f"Scraping repository data from {url}...")
 
     try:
+        from urllib.parse import urlparse
+        p = urlparse(url)
+        host = (p.hostname or "").lower()
+        if p.scheme != "https" or not (host == "github.com" or host.endswith(".github.com")):
+            print_warning("Scrape blocked: only https://github.com URLs allowed.")
+            return None
         headers = {
             'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
             'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,image/webp,*/*;q=0.8'
         }
-        response = requests.get(url, headers=headers, timeout=15)
+        response = requests.get(url, headers=headers, timeout=15, verify=True, allow_redirects=False)
         if response.status_code != 200:
             print_warning(f"Scrape failed: HTTP {response.status_code}")
             return None

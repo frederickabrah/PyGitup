@@ -35,7 +35,6 @@ try:
     from cryptography.hazmat.primitives.asymmetric import rsa, padding
     from cryptography.hazmat.backends import default_backend
     from cryptography.x509 import load_pem_x509_certificate
-    from cryptography.hazmat.primitives import hashes
     HAS_CRYPTO = True
 except ImportError:
     HAS_CRYPTO = False
@@ -159,14 +158,19 @@ SECRET_PATTERNS = {
         "context_required": True  # Needs context like "aws_access_key_id"
     },
     "aws_secret_key": {
-        "pattern": r"(?<![A-Za-z0-9/+=])[A-Za-z0-9/+=]{40}(?![A-Za-z0-9/+=])",
+        # Allow '=' before the value so KEY=... assignments are detected.
+        "pattern": r"(?<![A-Za-z0-9/+-])[A-Za-z0-9/+=]{40}(?![A-Za-z0-9/+=])",
         "severity": SeverityLevel.CRITICAL,
-        "description": "AWS Secret Access Key"
+        "description": "AWS Secret Access Key",
+        "context_required": True
     },
     "aws_session_token": {
-        "pattern": r"(?<![A-Za-z0-9/+=])[A-Za-z0-9/+=]{16,}(?![A-Za-z0-9/+=])",
+        # AWS session tokens are long (typically 100+ chars). The old 16+
+        # pattern matched ordinary identifiers and created constant noise.
+        "pattern": r"(?<![A-Za-z0-9/+-])[A-Za-z0-9/+=]{100,}(?![A-Za-z0-9/+=])",
         "severity": SeverityLevel.HIGH,
-        "description": "AWS Session Token"
+        "description": "AWS Session Token",
+        "context_required": True
     },
     
     # Google Cloud
@@ -327,6 +331,23 @@ def is_high_entropy(data: str, threshold: float = 4.0) -> bool:
     return calculate_entropy(data) > threshold
 
 
+_PLACEHOLDER_MARKERS = (
+    "example", "placeholder", "changeme", "change_me", "your_", "your-",
+    "dummy", "sample", "redacted", "not-a-real", "not_a_real", "xxxx",
+    "${", "{{", "<", ">", "os.environ", "getenv", "process.env",
+)
+
+
+def _redact_secret(value: str) -> str:
+    """Never store or transmit the matched secret itself."""
+    return f"[REDACTED secret, {len(value)} chars]"
+
+
+def _is_placeholder(value: str) -> bool:
+    low = value.lower()
+    return any(marker in low for marker in _PLACEHOLDER_MARKERS)
+
+
 def detect_secrets_in_content(content: str, file_path: str = "") -> List[SecurityFinding]:
     """
     Detect secrets in content using pattern matching and entropy analysis.
@@ -346,52 +367,60 @@ def detect_secrets_in_content(content: str, file_path: str = "") -> List[Securit
         
         for match in matches:
             matched_text = match.group(0)
-            
+
+            # Placeholder/test values are not credentials. This kills the most
+            # common false positive without weakening real-prefix detection.
+            if _is_placeholder(matched_text):
+                continue
+
             # Skip if context is required but not found
             if config.get("context_required"):
                 context_window = 100
                 start = max(0, match.start() - context_window)
                 end = min(len(content), match.end() + context_window)
                 context = content[start:end].lower()
-                
+
                 # Check for relevant context keywords
                 context_keywords = secret_type.lower().split('_')
                 if not any(kw in context for kw in context_keywords):
                     continue
-            
+
             # Calculate line number
             line_num = content[:match.start()].count('\n') + 1
-            
+            fingerprint = hashlib.sha256(matched_text.encode()).hexdigest()[:12]
+
             findings.append(SecurityFinding(
-                id=f"SECRET-{secret_type.upper()}-{hashlib.md5(matched_text.encode()).hexdigest()[:8]}",
+                id=f"SECRET-{secret_type.upper()}-{fingerprint}",
                 category=ThreatCategory.CREDENTIAL_LEAK.value,
                 severity=config["severity"].value,
                 title=f"Detected: {config['description']}",
                 description=f"Potential {config['description']} found in {'file ' + file_path if file_path else 'content'}.",
                 file=file_path or "unknown",
                 line=line_num,
-                code=matched_text[:50] + "..." if len(matched_text) > 50 else matched_text,
+                code=_redact_secret(matched_text),
                 remediation=f"Remove this {config['description']} immediately. Use environment variables or a secrets manager.",
                 cvss_score=9.0 if config["severity"] == SeverityLevel.CRITICAL else 7.0
             ))
     
     # Additional entropy-based detection for potential unknown secrets
-    words = re.findall(r'[a-zA-Z0-9+/=_-]{20,}', content)
-    for word in words:
+    for word_match in re.finditer(r'[a-zA-Z0-9+/=_-]{20,}', content):
+        word = word_match.group(0)
         if is_high_entropy(word) and not any(re.search(p["pattern"], word) for p in SECRET_PATTERNS.values()):
-            # Check if near a sensitive variable name
+            position = word_match.start()
+            context = content[max(0, position - 50):position + len(word) + 50].lower()
             for var_name in SENSITIVE_VAR_NAMES:
-                if var_name in content[max(0, content.find(word) - 50):content.find(word) + 50].lower():
-                    line_num = content[:content.find(word)].count('\n') + 1
+                if var_name in context:
+                    line_num = content[:position].count('\n') + 1
+                    fingerprint = hashlib.sha256(word.encode()).hexdigest()[:12]
                     findings.append(SecurityFinding(
-                        id=f"SECRET-ENTROPY-{hashlib.md5(word.encode()).hexdigest()[:8]}",
+                        id=f"SECRET-ENTROPY-{fingerprint}",
                         category=ThreatCategory.CREDENTIAL_LEAK.value,
                         severity=SeverityLevel.HIGH.value,
                         title="High-Entropy Secret Detected",
                         description="Potential secret detected based on entropy analysis near sensitive variable name.",
                         file=file_path or "unknown",
                         line=line_num,
-                        code=f"{var_name} = '{word[:20]}...'",
+                        code=f"{var_name} = [REDACTED secret, {len(word)} chars]",
                         remediation="Review this value. If it's a secret, use environment variables or a secrets manager.",
                         cvss_score=7.5
                     ))
@@ -667,70 +696,112 @@ class EnhancedSASTVisitor(ast.NodeVisitor):
         ))
 
 
-def run_enhanced_sast_scan(directory: str, max_files: int = 100) -> List[SecurityFinding]:
-    print_info(f"Starting Enhanced AST-based SAST scan in {directory}...")
+def _scan_path_is_skipped(root: str) -> bool:
+    """Skip heavy/generated trees but keep .git/config and other text state."""
+    normalized = root.replace("\\", "/").lower()
+    skipped_fragments = (
+        "/__pycache__", "/node_modules", "/venv", "/.venv", "/build",
+        "/dist", "/.eggs", "/.tox", "/.mypy_cache", "/.pytest_cache",
+        "/.git/objects", "/.git/lfs", "/.git/modules",
+    )
+    return any(fragment in normalized for fragment in skipped_fragments)
+
+
+def _read_text_candidate(path: str, max_bytes: int = 2_000_000):
+    """Return text content for text-like files, else None. Bounded by size."""
+    try:
+        if os.path.getsize(path) > max_bytes:
+            return None
+        with open(path, "rb") as raw:
+            head = raw.read(4096)
+            if b"\x00" in head:
+                return None
+        with open(path, "r", encoding="utf-8", errors="ignore") as f:
+            return f.read()
+    except OSError:
+        return None
+
+
+def run_enhanced_sast_scan(directory: str, max_files: int = 0) -> List[SecurityFinding]:
+    """Scan every text-like file for secrets, and Python files for SAST issues.
+
+    The previous implementation scanned only .py/.pyw/.pyi and silently kept
+    the first 100 files. That made .env, .git/config, YAML, JSON, JS/TS, and
+    any file beyond the cap invisible. This version scans all text files and
+    only truncates when the caller explicitly asks for a limit.
+    """
+    print_info(f"Starting enhanced security scan in {directory}...")
     all_findings = []
     files_scanned = 0
+    unreadable = 0
 
-    target_extensions = ['.py', '.pyw', '.pyi']
-    
-    # Collect files first for progress bar
     files_to_scan = []
-    for root, _, files in os.walk(directory):
-        skip_dirs = ['.git', '__pycache__', 'node_modules', 'venv', '.venv', 'build', 'dist', '.eggs']
-        root_lower = root.lower()
-        if any(skip_dir in root_lower for skip_dir in skip_dirs):
+    for root, dirs, files in os.walk(directory):
+        if _scan_path_is_skipped(root):
+            dirs[:] = []
             continue
-        for file in files:
-            if any(file.endswith(ext) for ext in target_extensions):
-                files_to_scan.append(os.path.join(root, file))
-    
-    files_to_scan = files_to_scan[:max_files]
+        for file_name in files:
+            candidate = os.path.join(root, file_name)
+            # Skip FIFOs/devices/sockets: opening them can block forever.
+            if os.path.isfile(candidate):
+                files_to_scan.append(candidate)
+
+    files_to_scan.sort()
+    total_discovered = len(files_to_scan)
+    if max_files and max_files > 0 and total_discovered > max_files:
+        files_to_scan = files_to_scan[:max_files]
+        print_warning(
+            f"Scan limit reached: scanning {max_files} of {total_discovered} files. "
+            "Results are INCOMPLETE."
+        )
+
     total_files = len(files_to_scan)
-    
     if total_files == 0:
         print_success("No files to scan.")
         return []
-    
+
     print_info(f"Found {total_files} files to scan")
-    
-    # Try to use tqdm for progress bar
+
     try:
         from tqdm import tqdm
         use_progress = True
     except ImportError:
         use_progress = False
-    
+
     iterator = tqdm(files_to_scan, desc="Scanning", unit="file") if use_progress else files_to_scan
 
     for file_path in iterator:
+        source_code = _read_text_candidate(file_path)
+        if source_code is None:
+            unreadable += 1
+            continue
         files_scanned += 1
         try:
-            with open(file_path, 'r', encoding='utf-8', errors='ignore') as f:
-                source_code = f.read()
+            if file_path.endswith((".py", ".pyw", ".pyi")):
+                try:
+                    tree = ast.parse(source_code, filename=file_path)
+                    visitor = EnhancedSASTVisitor(source_code, file_path)
+                    visitor.visit(tree)
+                    all_findings.extend(visitor.vulnerabilities)
+                except SyntaxError:
+                    pass
 
-            tree = ast.parse(source_code, filename=file_path)
-            visitor = EnhancedSASTVisitor(source_code, file_path)
-            visitor.visit(tree)
-            all_findings.extend(visitor.vulnerabilities)
+            all_findings.extend(detect_secrets_in_content(source_code, file_path))
 
-            secret_findings = detect_secrets_in_content(source_code, file_path)
-            all_findings.extend(secret_findings)
-            
-            # Update progress bar with findings count
             if use_progress:
                 iterator.set_postfix({'found': len(all_findings)})
 
-        except SyntaxError:
-            pass
         except Exception as e:
             if os.environ.get('PYGITUP_DEBUG'):
                 print_warning(f"Error scanning {file_path}: {e}")
 
+    if unreadable:
+        print_warning(f"Skipped {unreadable} binary/unreadable/oversized files.")
+
     if all_findings:
         _display_security_findings(all_findings)
     else:
-        print_success("Enhanced SAST scan complete. No vulnerabilities detected.")
+        print_success("Enhanced security scan complete. No vulnerabilities detected.")
 
     return all_findings
 
@@ -798,7 +869,21 @@ class SecurityAuditLogger:
         """Configure secure audit logging."""
         self.logger = logging.getLogger('pygitup.security.audit')
         self.logger.setLevel(logging.INFO)
-        
+        try:
+            # Ensure log file exists with restrictive perms before handler opens it
+            import os as _os
+            _d = _os.path.dirname(_os.path.abspath(self.log_file))
+            if _d and not _os.path.exists(_d):
+                _os.makedirs(_d, exist_ok=True)
+            if not _os.path.exists(self.log_file):
+                open(self.log_file, 'a').close()
+            if _os.name != 'nt':
+                try:
+                    _os.chmod(self.log_file, 0o600)
+                except Exception:
+                    pass
+        except Exception:
+            pass
         # File handler with rotation
         handler = logging.FileHandler(self.log_file, mode='a')
         handler.setLevel(logging.INFO)
@@ -813,8 +898,13 @@ class SecurityAuditLogger:
     def log_event(self, event_type: AuditEventType, user: str, details: Dict[str, Any],
                   severity: SeverityLevel = SeverityLevel.INFO, source: str = "pygitup"):
         """Log a security audit event."""
+        if isinstance(severity, str):
+            try:
+                severity = SeverityLevel(severity.lower())
+            except ValueError:
+                severity = SeverityLevel.INFO
         self.event_counter += 1
-        
+
         event = AuditEvent(
             event_id=f"AUDIT-{datetime.now(timezone.utc).strftime('%Y%m%d%H%M%S')}-{self.event_counter:06d}",
             event_type=event_type.value,
@@ -998,43 +1088,46 @@ class SecureHTTPSession:
 # EXPORTED FUNCTIONS
 # =============================================================================
 
+def _iter_pip_audit_entries(payload: Any):
+    """Yield (package_name, package_data) from both pip-audit JSON shapes."""
+    if isinstance(payload, dict):
+        for package_name, package_data in payload.items():
+            if isinstance(package_data, dict):
+                yield package_name, package_data
+    elif isinstance(payload, list):
+        for item in payload:
+            if isinstance(item, dict):
+                yield item.get("name", "unknown"), item
+
+
 def run_comprehensive_security_scan(directory: str = ".", include_deps: bool = True,
                                      use_ai: bool = False, config: dict = None) -> List[SecurityFinding]:
-    """
-    Run a comprehensive security scan including SAST and secret detection.
-    
-    Args:
-        directory: Directory to scan
-        include_deps: Whether to include dependency scanning
-        use_ai: Whether to enhance with AI analysis (requires API key)
-        config: Configuration dictionary for AI key
-        
-    Returns:
-        List of all security findings
+    """Run SAST, secret detection, and optional dependency/AI analysis.
+
+    Fails closed: an unexpected scan error is raised, never converted into a
+    clean result. A security scan that cannot complete is a failed scan.
     """
     print_header("🛡️ Comprehensive Security Scan")
     print_info("Press Ctrl+C at any time to cancel")
-    
-    # Estimate scan time
+
     file_count = 0
     for root, _, files in os.walk(directory):
-        if '.git' not in root:
-            file_count += sum(1 for f in files if f.endswith(('.py', '.pyw', '.pyi', '.js', '.ts')))
-    
-    estimated_seconds = file_count * 0.5  # ~0.5s per file
+        if not _scan_path_is_skipped(root):
+            file_count += len(files)
+
+    estimated_seconds = file_count * 0.1
     if include_deps:
-        estimated_seconds += 30  # ~30s for dependency scan
-    
+        estimated_seconds += 30
+
     print_info(f"Scanning {file_count} files...")
     print_info(f"Estimated time: {estimated_seconds:.0f}-{estimated_seconds*2:.0f} seconds")
-    
-    all_findings = []
-    
+
+    all_findings: List[SecurityFinding] = []
+
     try:
-        # 1. Enhanced SAST Scan
-        sast_findings = run_enhanced_sast_scan(directory)
-        all_findings.extend(sast_findings)
-        
+        # 1. Enhanced SAST + full-file secret scan. No silent 100-file cap.
+        all_findings.extend(run_enhanced_sast_scan(directory))
+
         # 2. Dependency Scan (if enabled)
         if include_deps:
             print_info("Scanning dependencies for vulnerabilities...")
@@ -1043,53 +1136,53 @@ def run_comprehensive_security_scan(directory: str = ".", include_deps: bool = T
                     ["pip-audit", "--format", "json", "--desc"],
                     capture_output=True,
                     text=True,
-                    timeout=120
+                    timeout=120,
                 )
                 if result.stdout:
                     try:
-                        dep_vulns = json.loads(result.stdout)
-                        if isinstance(dep_vulns, dict):
-                            for pkg_name, pkg_data in dep_vulns.items():
-                                if not isinstance(pkg_data, dict):
-                                    continue
-                                vulns_list = pkg_data.get('vulns', [])
-                                if not vulns_list:
-                                    continue
-                                for vuln in vulns_list:
-                                    if not isinstance(vuln, dict):
-                                        continue
-                                    cvss_data = vuln.get('CVSS')
-                                    cvss_score = 0.0
-                                    severity = "high"
-                                    if cvss_data:
-                                        if isinstance(cvss_data, dict):
-                                            cvss_score = cvss_data.get('score', 0.0)
-                                        elif isinstance(cvss_data, (int, float)):
-                                            cvss_score = cvss_data
-                                        if cvss_score >= 9.0:
-                                            severity = "critical"
-                                        elif cvss_score >= 7.0:
-                                            severity = "high"
-                                        elif cvss_score >= 4.0:
-                                            severity = "medium"
-
-                                    fixed_versions = vuln.get('fix_versions', [])
-                                    fixed_version = fixed_versions[0] if isinstance(fixed_versions, list) and fixed_versions else None
-
-                                    all_findings.append(SecurityFinding(
-                                        id=f"DEP-{vuln.get('id', 'UNKNOWN')}",
-                                        category="known_vulnerability",
-                                        severity=severity,
-                                        title=f"Vulnerable Dependency: {pkg_name}",
-                                        description=vuln.get('details', 'No description'),
-                                        file="requirements.txt",
-                                        line=0,
-                                        code=f"{pkg_name}=={pkg_data.get('version', 'unknown')}",
-                                        remediation=f"Update to {fixed_version or 'latest'}",
-                                        cvss_score=cvss_score
-                                    ))
+                        payload = json.loads(result.stdout)
                     except json.JSONDecodeError as e:
                         print_warning(f"Dependency scan parse error: {e}")
+                    else:
+                        for pkg_name, pkg_data in _iter_pip_audit_entries(payload):
+                            for vuln in pkg_data.get("vulns", []) or []:
+                                if not isinstance(vuln, dict):
+                                    continue
+                                cvss_data = vuln.get("CVSS")
+                                cvss_score = 0.0
+                                severity = "high"
+                                if cvss_data:
+                                    if isinstance(cvss_data, dict):
+                                        cvss_score = cvss_data.get("score", 0.0)
+                                    elif isinstance(cvss_data, (int, float)):
+                                        cvss_score = cvss_data
+                                    if cvss_score >= 9.0:
+                                        severity = "critical"
+                                    elif cvss_score >= 7.0:
+                                        severity = "high"
+                                    elif cvss_score >= 4.0:
+                                        severity = "medium"
+                                    else:
+                                        severity = "low"
+
+                                fixed_versions = vuln.get("fix_versions", [])
+                                fixed_version = (
+                                    fixed_versions[0]
+                                    if isinstance(fixed_versions, list) and fixed_versions
+                                    else None
+                                )
+                                all_findings.append(SecurityFinding(
+                                    id=f"DEP-{vuln.get('id', 'UNKNOWN')}",
+                                    category="known_vulnerability",
+                                    severity=severity,
+                                    title=f"Vulnerable Dependency: {pkg_name}",
+                                    description=vuln.get("details", "No description"),
+                                    file="requirements.txt",
+                                    line=0,
+                                    code=f"{pkg_name}=={pkg_data.get('version', 'unknown')}",
+                                    remediation=f"Update to {fixed_version or 'latest'}",
+                                    cvss_score=cvss_score,
+                                ))
             except FileNotFoundError:
                 print_warning("'pip-audit' not installed. Skipping dependency scan.")
             except subprocess.TimeoutExpired:
@@ -1097,56 +1190,61 @@ def run_comprehensive_security_scan(directory: str = ".", include_deps: bool = T
             except Exception as e:
                 print_warning(f"Dependency scan failed: {e}")
 
-            # 3. AI Enhancement (optional)
-            if use_ai and config:
-                from .ai_validator import get_ai_api_key, enhance_finding_with_ai
-                
-                api_key = get_ai_api_key('gemini', config)
-                if api_key:
-                    print_info("Enhancing findings with AI analysis...")
-                    enhanced_count = 0
-                    for i, finding in enumerate(all_findings):
-                        # Convert SecurityFinding to dict for AI processing
-                        finding_dict = {
-                            'type': finding.category,
-                            'file': finding.file,
-                            'line': finding.line,
-                            'description': finding.description,
-                            'code': finding.code,
-                            'severity': finding.severity
-                        }
-                        enhanced = enhance_finding_with_ai(finding_dict, config)
-                        if enhanced.get('ai_enhanced'):
-                            enhanced_count += 1
-            
-                    if enhanced_count > 0:
-                        print_success(f"AI enhanced {enhanced_count} findings")
-                else:
-                    print_warning("AI enhancement skipped: API key not configured")
-                    print_info("Set GEMINI_API_KEY or configure in PyGitUp to enable AI analysis")
+        # 3. AI Enhancement (optional). Never send a raw secret to a provider.
+        if use_ai and config:
+            from .ai_validator import get_ai_api_key, enhance_finding_with_ai
 
-                # 4. Log the scan
-                AUDIT_LOGGER.log_event(
-                    AuditEventType.SECURITY_SCAN,
-                    user=os.environ.get('USER', 'unknown'),
-                    details={
-                        "directory": directory,
-                        "findings_count": len(all_findings),
-                        "critical_count": len([f for f in all_findings if f.severity == 'critical']),
-                        "message": f"Security scan completed with {len(all_findings)} findings"
-                    },
-                    severity="high" if any(f.severity == 'critical' for f in all_findings) else "info"
-                )
+            if get_ai_api_key("gemini", config):
+                print_info("Enhancing findings with AI analysis...")
+                enhanced_count = 0
+                for finding in all_findings:
+                    finding_dict = {
+                        "type": finding.category,
+                        "file": finding.file,
+                        "line": finding.line,
+                        "description": finding.description,
+                        "code": (
+                            "[REDACTED credential]"
+                            if finding.category == ThreatCategory.CREDENTIAL_LEAK.value
+                            else finding.code
+                        ),
+                        "severity": finding.severity,
+                    }
+                    enhanced = enhance_finding_with_ai(finding_dict, config)
+                    if enhanced.get("ai_enhanced"):
+                        enhanced_count += 1
+                if enhanced_count > 0:
+                    print_success(f"AI enhanced {enhanced_count} findings")
+            else:
+                print_warning("AI enhancement skipped: API key not configured")
+                print_info("Set GEMINI_API_KEY or configure in PyGitUp to enable AI analysis")
+
+        # 4. Audit log runs for every scan, not only AI-enabled scans.
+        AUDIT_LOGGER.log_event(
+            AuditEventType.SECURITY_SCAN,
+            user=os.environ.get("USER", "unknown"),
+            details={
+                "directory": directory,
+                "findings_count": len(all_findings),
+                "critical_count": len([f for f in all_findings if f.severity == "critical"]),
+                "message": f"Security scan completed with {len(all_findings)} findings",
+            },
+            severity=(
+                SeverityLevel.HIGH
+                if any(f.severity == "critical" for f in all_findings)
+                else SeverityLevel.INFO
+            ),
+        )
 
         return all_findings
-        
+
     except KeyboardInterrupt:
         print_info("\n⚠️  Scan cancelled by user")
         print_info(f"Partial results: {len(all_findings)} findings detected before cancellation")
         return all_findings
     except Exception as e:
         print_error(f"Scan failed: {e}")
-        return all_findings
+        raise
 
 
 def validate_token_security(token: str, token_type: str = "github") -> Tuple[bool, List[str]]:

@@ -53,9 +53,10 @@ def list_available_ai_models(api_key):
 
     print_info("🔍 Querying Google for available models...")
     for version in ["v1beta", "v1"]:
-        url = f"https://generativelanguage.googleapis.com/{version}/models?key={api_key}"
+        url = f"https://generativelanguage.googleapis.com/{version}/models"
         try:
-            response = requests.get(url, timeout=10)
+            # Use header instead of ?key= to avoid key in logs/proxy (CWE-200)
+            response = requests.get(url, headers={"x-goog-api-key": api_key}, timeout=10, verify=True)
             if response.status_code == 200:
                 models = response.json().get('models', [])
                 print_success(f"Found {len(models)} models via {version}:")
@@ -136,8 +137,24 @@ def call_anthropic_api(api_key, prompt, timeout=30):
     return None
 
 def call_ollama_api(base_url, prompt, timeout=60):
-    """Local Ollama API Caller."""
-    if not base_url: base_url = "http://localhost:11434"
+    """Local Ollama API Caller (SSRF-guarded, localhost only)."""
+    from urllib.parse import urlparse
+    if not base_url:
+        base_url = "http://localhost:11434"
+    try:
+        p = urlparse(base_url)
+        if p.scheme not in ("http", "https"):
+            return None
+        host = (p.hostname or "").lower()
+        # Only allow loopback for local model to prevent SSRF to internal net
+        if host not in ("localhost", "127.0.0.1", "::1"):
+            return None
+        if p.username or p.password:
+            return None
+        # Drop fragment/query, enforce /api/generate path
+        base_url = f"{p.scheme}://{host}:{p.port or 11434}"
+    except Exception:
+        return None
     url = f"{base_url}/api/generate"
     payload = {
         "model": "codellama",
@@ -145,26 +162,37 @@ def call_ollama_api(base_url, prompt, timeout=60):
         "stream": False
     }
     try:
-        resp = requests.post(url, json=payload, timeout=timeout)
+        resp = requests.post(url, json=payload, timeout=timeout, verify=True if url.startswith("https") else False)
         if resp.status_code == 200:
             return resp.json().get('response', '').strip()
     except: return None
     return None
 
 def call_ai_api(config, prompt, provider=None, timeout=30):
-    """Centralized AI API Router."""
-    # 1. Determine Provider
-    if not provider:
-        # Check config for active provider, default to gemini
-        provider = config.get("github", {}).get("ai_provider", "gemini")
-    
-    # 2. Get API Key/URL for provider
-    from .ai_validator import AI_PROVIDERS, get_ai_api_key
+    """Centralized AI API Router.
+
+    Accepts either a config dict or a bare API-key string. The string form is
+    retained for backward compatibility with older callers; new code must pass
+    the config dict so provider selection and key lookup stay consistent.
+    """
+    # 1. Normalize input. A string is a legacy bare key, assumed Gemini.
+    if isinstance(config, str):
+        key = config.strip()
+        provider = provider or "gemini"
+    else:
+        if not provider:
+            provider = (config or {}).get("github", {}).get("ai_provider", "gemini")
+        from .ai_validator import get_ai_api_key
+        key = get_ai_api_key(provider, config)
+
+    # 2. Validate provider
+    from .ai_validator import AI_PROVIDERS
     provider_info = AI_PROVIDERS.get(provider)
-    if not provider_info: return "Error: Unknown Provider"
-    
-    key = get_ai_api_key(provider, config)
-    
+    if not provider_info:
+        return "Error: Unknown Provider"
+    if not key:
+        return "Error: AI API key is not configured."
+
     # 3. Call specific provider
     if provider == 'gemini':
         return call_gemini_api(key, prompt, timeout)
@@ -239,8 +267,25 @@ HISTORY:
     return history
 
 def code_mentor_chat(api_key, query, code_context, history=None):
-    """Autonomous AI Agent with Sovereign mandates and history curation."""
-    if not api_key: return {"text": "API Key missing.", "tool_calls": []}
+    """Autonomous AI Agent with Sovereign mandates and history curation.
+
+    ``api_key`` may be a config dict (preferred) or a legacy bare Gemini key.
+    Agent tool-calling is implemented for Gemini; other providers are rejected
+    rather than silently sending a Gemini payload to the wrong endpoint.
+    """
+    if isinstance(api_key, dict):
+        config = api_key
+        provider = (config.get("github") or {}).get("ai_provider", "gemini")
+        if provider != "gemini":
+            return {
+                "text": f"Agent mode requires Gemini; configured provider is '{provider}'.",
+                "tool_calls": [],
+            }
+        from .ai_validator import get_ai_api_key
+        api_key = get_ai_api_key("gemini", config)
+
+    if not api_key:
+        return {"text": "API Key missing.", "tool_calls": []}
     history = history or []
     
     sys_instr = (
@@ -391,12 +436,11 @@ def ai_diagnostics_workflow(config, command, tui_app=None):
     print_info(f"Running: {command}")
     from .agent_tools import run_shell_tool
     res = run_shell_tool(command)
-    if res.get('exit_code') == 0: return True
-    api_key = config["github"].get("ai_api_key")
-    return analyze_failed_log(api_key, str(res))
+    if res.get('exit_code') == 0:
+        return True
+    return analyze_failed_log(config, str(res))
 
 def ai_commit_workflow(github_username, github_token, config):
-    api_key = config["github"].get("ai_api_key")
     diff = get_git_diff()
     if not diff:
         print_warning("No staged changes detected.")
@@ -404,10 +448,12 @@ def ai_commit_workflow(github_username, github_token, config):
         return False
     
     print_info("Analyzing staged changes...")
-    msg = generate_ai_commit_message(api_key, diff)
-    if msg:
-        print(f"Proposed: {msg}")
-        if input("Commit? (y/n) ").lower() == 'y':
-            subprocess.run(["git", "commit", "-m", msg])
-            return True
+    msg = generate_ai_commit_message(config, diff)
+    if not msg or msg.startswith("Error:"):
+        print_error(f"AI commit message unavailable: {msg or 'empty response'}")
+        return False
+    print(f"Proposed: {msg}")
+    if input("Commit? (y/n) ").lower() == 'y':
+        subprocess.run(["git", "commit", "-m", msg])
+        return True
     return False

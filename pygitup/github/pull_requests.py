@@ -3,7 +3,8 @@ import subprocess
 import time
 
 from .api import github_request, create_pull_request
-from ..utils.ui import print_success, print_error, print_info, print_header
+from ..utils.git_auth import run_git_with_token, set_clean_remote
+from ..utils.ui import print_success, print_error, print_info, print_warning, print_header
 
 def manage_pull_requests(args, github_username, github_token):
     """Handle pull request management operations with rate-limiting support."""
@@ -111,11 +112,11 @@ def request_code_review(github_username, github_token, config, args=None):
             else:
                 print_warning("No changes detected in the specified files relative to the current branch.")
 
-        # TECHNICAL UPGRADE: Credentialed Push
-        # We inject the token into the push URL to ensure success
-        push_url = f"https://{github_token}@github.com/{github_username}/{repo_name}.git"
-        print_info(f"Synchronizing review branch with GitHub...")
-        subprocess.run(["git", "push", "-u", push_url, branch_name], check=True, capture_output=True)
+        # Push with the token supplied out-of-band (never in argv or the remote).
+        clean_remote = f"https://github.com/{github_username}/{repo_name}.git"
+        set_clean_remote(clean_remote)
+        print_info("Synchronizing review branch with GitHub...")
+        run_git_with_token(["git", "push", "-u", "origin", branch_name], github_token)
         print_success("Pushed the new branch to GitHub.")
 
         reviewers = []

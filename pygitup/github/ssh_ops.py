@@ -46,8 +46,9 @@ def setup_ssh_infrastructure(config, github_token):
     print_info("Testing connection to GitHub...")
     try:
         # ssh -T returns exit code 1 on success (weird GitHub thing), so we catch it
-        result = subprocess.run(["ssh", "-T", "-o", "StrictHostKeyChecking=no", "git@github.com"], 
-                              capture_output=True, text=True)
+        # Use accept-new instead of no to prevent MITM (CWE-297)
+        result = subprocess.run(["ssh", "-T", "-o", "StrictHostKeyChecking=accept-new", "-o", "PasswordAuthentication=no", "git@github.com"],
+                              capture_output=True, text=True, timeout=15)
         
         if "successfully authenticated" in result.stderr:
             print_success("Connection verified! You are authenticated via SSH.")

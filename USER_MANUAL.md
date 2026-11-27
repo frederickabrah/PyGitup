@@ -1,6 +1,6 @@
 # 📘 PyGitUp Complete User Manual
 
-**Version:** 2.4.6  
+**Version:** 2.4.7
 **Last Updated:** March 2026
 
 ---
@@ -61,7 +61,7 @@ python pygitup.py
 
 ### **Option 1: Upload/Update Project Directory**
 
-**WHAT IT DOES:**  
+**WHAT IT DOES:**
 Uploads your entire project folder to GitHub as a new repository (or updates existing one).
 
 **WHEN TO USE:**
@@ -98,7 +98,7 @@ Uploads your entire project folder to GitHub as a new repository (or updates exi
 
 ### **Option 2: Upload/Update Single File**
 
-**WHAT IT DOES:**  
+**WHAT IT DOES:**
 Uploads a single file to an existing GitHub repository.
 
 **WHEN TO USE:**
@@ -131,7 +131,7 @@ Uploads a single file to an existing GitHub repository.
 
 ### **Option 3: Batch Upload Multiple Files**
 
-**WHAT IT DOES:**  
+**WHAT IT DOES:**
 Uploads multiple files in one operation.
 
 **WHEN TO USE:**
@@ -161,7 +161,7 @@ Uploads multiple files in one operation.
 
 ### **Option 4: Create Project from Template**
 
-**WHAT IT DOES:**  
+**WHAT IT DOES:**
 Creates a new project from a pre-configured template.
 
 **AVAILABLE TEMPLATES:**
@@ -199,7 +199,7 @@ Creates a new project from a pre-configured template.
 
 ### **Option 23: Run Security Audit**
 
-**WHAT IT DOES:**  
+**WHAT IT DOES:**
 Comprehensive security scan including:
 - Local SAST (Static Application Security Testing)
 - Dependency vulnerability check
@@ -232,7 +232,7 @@ Comprehensive security scan including:
 
 ### **Option 35: Enhanced Security Scan**
 
-**WHAT IT DOES:**  
+**WHAT IT DOES:**
 Advanced security scanning with:
 - 60+ secret pattern detection
 - AST-based vulnerability analysis
@@ -286,7 +286,7 @@ Summary: 2 CRITICAL, 10 HIGH
 
 ### **Option 41: Undo Last Commit**
 
-**WHAT IT DOES:**  
+**WHAT IT DOES:**
 Undoes the last commit while keeping your changes staged.
 
 **WHEN TO USE:**
@@ -322,7 +322,7 @@ Next steps:
 
 ### **Option 42: Purge File from Git History**
 
-**WHAT IT DOES:**  
+**WHAT IT DOES:**
 Completely removes a file from ALL commits in history.
 
 **⚠️ WARNING:** This rewrites history! All collaborators must re-clone.
@@ -363,7 +363,7 @@ Confirm? (yes/NO): yes
 
 ### **Option 43: Purge Sensitive String from History**
 
-**WHAT IT DOES:**  
+**WHAT IT DOES:**
 Replaces a specific string (like a password) with `***REDACTED***` in all commits.
 
 **⚠️ WARNING:** Rewrites history!
@@ -400,7 +400,7 @@ Proceed? (yes/NO): yes
 
 ### **Option 44: Interactive History Editor**
 
-**WHAT IT DOES:**  
+**WHAT IT DOES:**
 Interactive UI to edit, delete, or reorganize commits.
 
 **FEATURES:**
@@ -429,7 +429,7 @@ Interactive UI to edit, delete, or reorganize commits.
 
 ### **Option 45: Remediation Help & Guide**
 
-**WHAT IT DOES:**  
+**WHAT IT DOES:**
 Shows help and best practices for remediation operations.
 
 **WHEN TO USE:**
@@ -443,7 +443,7 @@ Shows help and best practices for remediation operations.
 
 ### **Option 30: AI-Powered Semantic Commit**
 
-**WHAT IT DOES:**  
+**WHAT IT DOES:**
 Uses AI to analyze your changes and generate a professional commit message.
 
 **WHEN TO USE:**
@@ -481,7 +481,7 @@ Accept? (y/n): y
 
 ### **Option 32: AI Diagnostic (List Models)**
 
-**WHAT IT DOES:**  
+**WHAT IT DOES:**
 Shows available AI models for code assistance.
 
 **WHEN TO USE:**
@@ -492,7 +492,7 @@ Shows available AI models for code assistance.
 
 ### **Option 40: Interactive Issue Triage & AI Analysis**
 
-**WHAT IT DOES:**  
+**WHAT IT DOES:**
 Uses AI to analyze and prioritize issues.
 
 **FEATURES:**
@@ -512,7 +512,7 @@ Uses AI to analyze and prioritize issues.
 
 ### **Option 14: Configuration Wizard**
 
-**WHAT IT DOES:**  
+**WHAT IT DOES:**
 Sets up or updates PyGitUp credentials.
 
 **WHEN TO USE:**
@@ -538,7 +538,7 @@ Sets up or updates PyGitUp credentials.
 
 ### **Option 36: Token Health & Rotation**
 
-**WHAT IT DOES:**  
+**WHAT IT DOES:**
 Checks GitHub token status and helps rotate if needed.
 
 **SHOWS:**
@@ -574,7 +574,7 @@ Checks GitHub token status and helps rotate if needed.
 
 ### **Option 38: Generate SBOM**
 
-**WHAT IT DOES:**  
+**WHAT IT DOES:**
 Creates Software Bill of Materials (dependency list).
 
 **FORMATS:**

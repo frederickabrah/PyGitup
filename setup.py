@@ -2,19 +2,19 @@ from setuptools import setup, find_packages
 
 setup(
     name='pygitup',
-    version='2.4.6',
+    version='2.4.7',
     packages=find_packages(),
     include_package_data=True,
     install_requires=[
-        'requests',
-        'PyYAML',
-        'tqdm',
-        'pip-audit',
-        'questionary', # Replaced inquirer with questionary
-        'rich',
-        'textual',
-        'beautifulsoup4',
-        'pytest' # For development/testing purposes
+        'requests>=2.31.0,<3',
+        'PyYAML>=6.0.1,<7',
+        'tqdm>=4.66.0,<5',
+        'pip-audit>=2.7.0,<3',
+        'questionary>=2.0.0,<3', # Replaced inquirer with questionary
+        'rich>=13.0.0,<14',
+        'textual>=0.50.0,<1',
+        'beautifulsoup4>=4.12.0,<5',
+        'cryptography>=41.0.0,<45',
     ],
     entry_points={
         'console_scripts': [
@@ -32,5 +32,5 @@ setup(
         'License :: OSI Approved :: MIT License',
         'Operating System :: OS Independent',
     ],
-    python_requires='>=3.6',
+    python_requires='>=3.9',
 )

@@ -60,6 +60,18 @@ def manage_webhooks(args, github_username, github_token):
                 print_info(f"No webhooks found for {repo_name}.")
 
         elif action == "create":
+            from urllib.parse import urlparse as _up
+            try:
+                _p = _up(url or "")
+                if _p.scheme != "https" or not _p.hostname:
+                    print_error("Webhook URL must be https://")
+                    return
+                if _p.username or _p.password:
+                    print_error("Webhook URL must not contain credentials.")
+                    return
+            except Exception:
+                print_error("Invalid webhook URL.")
+                return
             data = {
                 "name": "web",
                 "active": True,
@@ -74,10 +86,11 @@ def manage_webhooks(args, github_username, github_token):
             print_success("Webhook created successfully!")
 
         elif action == "delete":
-            if not hook_id:
-                print_error("Hook ID is required for deletion.")
+            import re as _re
+            if not hook_id or not _re.match(r'^[0-9]+$', str(hook_id).strip()):
+                print_error("Hook ID must be numeric.")
                 return
-            delete_url = f"{base_url}/{hook_id}"
+            delete_url = f"{base_url}/{str(hook_id).strip()}"
             response = github_request("DELETE", delete_url, github_token)
             response.raise_for_status()
             print_success("Webhook deleted successfully!")

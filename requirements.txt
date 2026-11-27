@@ -1,12 +1,14 @@
-requests
-PyYAML
-tqdm
-pip-audit
-questionary
-rich
-beautifulsoup4
-pytest
-textual
-cryptography
-js-yaml
-glob2
+requests>=2.31.0,<3
+PyYAML>=6.0.1,<7
+tqdm>=4.66.0,<5
+pip-audit>=2.7.0,<3
+questionary>=2.0.0,<3
+rich>=13.0.0,<14
+beautifulsoup4>=4.12.0,<5
+pytest>=7.0.0,<9
+textual>=0.50.0,<1
+cryptography>=41.0.0,<45
+glob2>=0.7,<1
+# NOTE: js-yaml is an npm package, not PyPI - removed to avoid confusion.
+# Run 'pip install --require-hashes -r requirements.lock' for prod deploys
+# and 'pip-audit --desc' in CI.
