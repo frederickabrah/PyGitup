@@ -1,0 +1,57 @@
+{
+  "repo_path": "/data/data/com.termux/files/home/PyGitUp",
+  "name": "PyGitUp",
+  "purpose_one_liner": "CLI/TUI GitHub automation center with encrypted credentials, fail-closed security scanning, offline queue, AI assistance, and a 16-tool agent surface.",
+  "readme_path": "/data/data/com.termux/files/home/PyGitUp/README.md",
+  "topics": [],
+  "license": "LICENSE",
+  "manifest_kind": "setup.py",
+  "top_level_dirs": [
+    "pygitup",
+    "pygitup.egg-info",
+    "tests"
+  ],
+  "ci": {
+    "present": true,
+    "paths": [
+      ".github/workflows"
+    ],
+    "workflows": [
+      "ci.yml"
+    ]
+  },
+  "agent_readiness": {
+    "agent_files_present": [
+      ".agents",
+      "AGENTS.md",
+      "llms.txt",
+      "packaged-agent-skills"
+    ],
+    "has_mcp_server_signal": true,
+    "has_agents_md": true,
+    "has_llms_txt": true,
+    "has_packaged_skills": true,
+    "score_0_5_estimate": 5,
+    "score_note": "AGENTS.md, llms.txt, --json, stable exit codes, 16-tool MCP server, eval harness, packaged skill, and CI all exist. Scanner did not detect the MCP module; corrected by manual inspection."
+  },
+  "feature_requests_hint": false,
+  "issue_templates": [],
+  "recent_commits": [
+    "5f9305b 2026-11-27 feat(banner): deprecate stale banners and add v2.5 agent banners",
+    "c40b4cf 2026-11-27 chore: release v2.5.0",
+    "3041d92 2026-11-27 feat(agent): close every documented gap",
+    "4c1744c 2026-11-27 feat(agent): add JSON API, MCP server, and eval harness",
+    "fc97399 2026-11-27 docs(trends): adjudicate backlog and add agent discovery files",
+    "b164dba 2026-11-27 docs(trends): include deterministic repo facts snapshot",
+    "4b3ef62 2026-11-27 docs(trends): baseline GitHub automation trend scan and ranked feature backlog",
+    "d2eb75e 2026-11-27 fix: close remaining runtime and data-handling defects",
+    "4e6cb5e 2026-11-27 security: close credential leaks, harden agent/tools, fix broken paths",
+    "6879676 2026-04-19 Initial commit via PyGitUp",
+    "836bfec 2026-04-19 Initial commit via PyGitUp",
+    "b74d7e6 2026-04-19 chore: bump version to 2.4.7",
+    "9d974a2 2026-04-19 feat: Add pre-commit security hooks, automatic secret remediation, and multi-LLM provider support",
+    "2af40cb 2026-03-30 \ud83d\udd27 Add Option 3 - GitHub Security API (no cloning!)",
+    "9d4a1e1 2026-03-30 \ud83d\udd27 Fix Option 23 - Honest about what it scans"
+  ],
+  "notes": "Signals only; agent must read README/code and infer category, users, features, competitors."
+}
