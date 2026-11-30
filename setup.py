@@ -14,7 +14,7 @@ setup(
         'rich>=13.0.0,<14',
         'textual>=0.50.0,<1',
         'beautifulsoup4>=4.12.0,<5',
-        'cryptography>=41.0.0,<45',
+        'cryptography>=41.0.0,<51',
     ],
     extras_require={
         'mcp': ['mcp>=1.0.0'],
