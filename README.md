@@ -324,10 +324,21 @@ pip install -e .
 ```
 
 ### **Requirements**
-- Python 3.6+
+- Python 3.9+
 - See `requirements.txt` for dependencies
-- `cryptography` library for encryption
+- `cryptography` library for encryption (`>=41,<51`)
 - `pip-audit` for dependency scanning
+
+### **Termux / Android (aarch64)**
+Use the Termux Python, not the system Python, and ensure the native CFFI backend is installed. Otherwise `cryptography` imports but its submodules fail with `No module named '_cffi_backend'`.
+
+```bash
+pkg update
+pkg install python python-cffi python-cryptography
+python -c "from cryptography.fernet import Fernet; print('cryptography OK')"
+```
+
+If `pip install cryptography` tries to build from source and fails, do not fight it: install the Termux packages above. PyGitUp accepts cryptography 50.x.
 
 ---
 
