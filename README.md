@@ -330,15 +330,29 @@ pip install -e .
 - `pip-audit` for dependency scanning
 
 ### **Termux / Android (aarch64)**
-Use the Termux Python, not the system Python, and ensure the native CFFI backend is installed. Otherwise `cryptography` imports but its submodules fail with `No module named '_cffi_backend'`.
+Use the Termux Python, not a system/proot Python. Two failure modes exist:
+
+1. `cryptography` imports but submodules fail with `No module named '_cffi_backend'`.
+2. `cryptography` was installed from the `termux-glibc` repository, whose `.so` targets glibc and cannot load in Bionic Termux.
+
+Fix both:
 
 ```bash
+# Disable a mixed glibc repo if present (do not delete it)
+[ -f "$PREFIX/etc/apt/sources.list.d/glibc.list" ] && \
+  mv "$PREFIX/etc/apt/sources.list.d/glibc.list" "$PREFIX/etc/apt/sources.list.d/glibc.list.disabled"
+
+echo "deb https://packages.termux.dev/apt/termux-main stable main" > "$PREFIX/etc/apt/sources.list"
 pkg update
-pkg install python python-cffi python-cryptography
+pkg install python python-cryptography
+
+# cryptography 50.x still needs the CFFI backend; pip builds a valid android wheel
+python -m pip install cffi
+
 python -c "from cryptography.fernet import Fernet; print('cryptography OK')"
 ```
 
-If `pip install cryptography` tries to build from source and fails, do not fight it: install the Termux packages above. PyGitUp accepts cryptography 50.x.
+Do not run `pip install cryptography` on Termux. PyGitUp accepts cryptography 50.x; only the native CFFI backend needs to be present.
 
 ---
 
