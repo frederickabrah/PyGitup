@@ -187,3 +187,10 @@ pygitup.egg-info/
 pygitup_security_audit.log
 .pygitup_offline_queue
 todo.md
+
+# Local analysis / tool caches not part of the product
+CSARR_Report.md
+.ruff_cache/
+.qwen/
+.trends/scan-errors.log
+.agents/skills/pygitup/evals/
